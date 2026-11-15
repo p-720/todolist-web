@@ -219,7 +219,7 @@
   // --- exercise picker ------------------------------------------------------
 
   function openPicker(groupId) {
-    picker = { open: true, q: '', results: [], groupId, loading: true };
+    picker = { open: true, q: '', results: [], groupId, loading: true, error: '' };
     search('');
   }
 
@@ -227,13 +227,17 @@
     picker.q = q;
     clearTimeout(searchTimer);
     picker.loading = true;
+    picker.error = '';
     searchTimer = setTimeout(async () => {
       try {
         const all = await getJson(`exercises?includeAll=1&orderBy=recent${q ? `&q=${encodeURIComponent(q)}` : ''}`);
         const inDay = new Set(day.exercises.map((e) => e.exercise_id));
         picker.results = all.filter((e) => !inDay.has(e.id)).slice(0, 60);
       } catch (e) {
+        // Distinct from "no matches": an unreachable server used to render as
+        // "every match is already on this day", which reads as a data bug.
         picker.results = [];
+        picker.error = 'Could not load your exercises.';
       } finally {
         picker.loading = false;
       }
@@ -512,6 +516,8 @@
         <input class="search" placeholder="Search exercises" bind:value={picker.q} on:input={(e) => search(e.target.value)} autofocus />
         {#if picker.loading}
           <p class="note">Searching…</p>
+        {:else if picker.error}
+          <p class="note">{picker.error} <button class="mini" on:click={() => search(picker.q)}>Retry</button></p>
         {:else if !picker.results.length}
           <p class="note">Nothing to add — every match is already on this day.</p>
         {:else}
