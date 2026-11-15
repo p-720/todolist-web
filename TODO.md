@@ -337,11 +337,10 @@ scale, tap targets ≥44px, hover/press feedback on every control, no filler cop
       row commits on blur/Enter via `PATCH /sets/:id` and updates optimistically from the
       response — reloading the day on every blur rebuilt the rows and stole focus the
       instant you tabbed out of the weight box.
-- [x] 2. Max reps ever done at the weight you typed, under every row. The lookup
-      (`bestRepsForWeight`: exact bucket, else the heaviest bucket under it) and the
-      per-exercise `bestRepsByWeight` buckets on the day payload.
-      — the UI half shipped with the lookup stubbed to null because the payload half
-        landed later; un-stub `bestAt()` in `WorkoutDay.svelte` when it is there.
+- [x] 2. Max reps ever done at the weight you typed, under every row.
+      `bestRepsForWeight` (exact bucket within 0.01, else the heaviest strictly below,
+      highest reps wins ties) + `bestRepsByWeight` buckets on the day payload, one
+      GROUP BY per day load rather than per exercise.
 - [x] 3. A plan is a **checklist**, not a paste. Tapping one queues it (`planQueue` store);
       the day stays empty until you tick exercises in, `＋ all` is the explicit shortcut.
       The old `POST /templates/:id/apply` endpoint is now unused by the UI.
