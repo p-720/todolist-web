@@ -3,7 +3,7 @@
 //
 // Personal-record rules are NEVER evaluated here — they live in
 // src/lib/workout-math.js so the same numbers can be asserted without a browser.
-import { getDb } from "./db.ts";
+import { getDb, getSetting } from "./db.ts";
 import { DEFAULT_GROUP_NAME } from "./workout-ddl.js";
 import { e1rm, prEvents, repMaxTable } from "../workout-math.js";
 
@@ -270,7 +270,24 @@ export function getWorkoutDay(userId, date) {
 		if (!setsByExercise.has(s.session_exercise_id)) setsByExercise.set(s.session_exercise_id, []);
 		setsByExercise.get(s.session_exercise_id).push(s);
 	}
-	const withSets = exercises.map((ex) => ({ ...ex, sets: setsByExercise.get(ex.id) ?? [] }));
+	// Two things the log screen cannot get from the day itself: what to prefill (the
+	// previous session's numbers, which is what makes logging fast) and which of today's
+	// sets are records. One query per exercise is fine — a day is ten exercises.
+	const withSets = exercises.map((ex) => {
+		const recordIds = new Set(prEvents(getSetsForExercise(userId, ex.exercise_id)).map((e) => e.setId));
+		return {
+			...ex,
+			sets: (setsByExercise.get(ex.id) ?? []).map((s) => ({
+				id: s.id,
+				weight: round2(s.weight_kg),
+				reps: s.reps,
+				isComplete: !!s.is_complete,
+				orderIndex: s.order_index,
+				isRecord: recordIds.has(s.id),
+			})),
+			last: previousWorkout(userId, ex.exercise_id, date),
+		};
+	});
 
 	// Ungrouped exercises ride in an implicit last block so the UI has one shape
 	// to render; FitNotes logs the same way (its groups are optional too).
@@ -476,7 +493,7 @@ export function moveSessionExercise(userId, id, { direction, groupId }) {
 	const db = getDb();
 	const row = db
 		.prepare(
-			`SELECT se.*, ws.session_id FROM session_exercises se
+			`SELECT se.* FROM session_exercises se
              JOIN workout_sessions ws ON ws.id = se.session_id
             WHERE se.id = ? AND ws.user_id = ?`,
 		)
@@ -498,6 +515,113 @@ export function moveSessionExercise(userId, id, { direction, groupId }) {
 			db.prepare("UPDATE session_exercises SET order_index = ? WHERE id = ?").run(row.order_index, sibling.id);
 		}
 	}
+	return true;
+}
+
+// FitNotes copies the weights and reps you logged last time rather than leaving you
+// at zero, so the day tree carries them. Same shape as a logged set so the client can
+// render the hint with the row it already has.
+function previousWorkout(userId, exerciseId, date) {
+	const db = getDb();
+	const lastDate = db
+		.prepare("SELECT MAX(date) AS d FROM workout_sets WHERE user_id = ? AND exercise_id = ? AND date < ?")
+		.get(userId, exerciseId, date)?.d;
+	if (!lastDate) return null;
+	const sets = db
+		.prepare(
+			`SELECT weight_kg, reps FROM workout_sets
+             WHERE user_id = ? AND exercise_id = ? AND date = ? ORDER BY order_index, id`,
+		)
+		.all(userId, exerciseId, lastDate)
+		.map((s) => ({ weight: round2(s.weight_kg), reps: s.reps }));
+	return { date: lastDate, sets };
+}
+
+export function addExerciseToDay(userId, { date, exerciseId, groupId }) {
+	if (!getExercise(userId, exerciseId)) return { error: "unknown exercise", status: 404 };
+	const id = sessionExerciseFor(userId, date, exerciseId, groupId);
+	return { id };
+}
+
+// Deleting an exercise from a day takes that day's sets with it. Leaving them would
+// orphan rows the tree has nowhere to render, and the alternative — hiding them while
+// they still count towards every PR and volume total — would make the numbers lie.
+export function removeExerciseFromDay(userId, id) {
+	const db = getDb();
+	const row = db
+		.prepare(
+			`SELECT se.id FROM session_exercises se
+             JOIN workout_sessions ws ON ws.id = se.session_id
+            WHERE se.id = ? AND ws.user_id = ?`,
+		)
+		.get(id, userId);
+	if (!row) return false;
+	db.transaction(() => {
+		db.prepare("DELETE FROM workout_sets WHERE session_exercise_id = ?").run(row.id);
+		db.prepare("DELETE FROM session_exercises WHERE id = ?").run(row.id);
+	})();
+	return true;
+}
+
+// --- superset blocks --------------------------------------------------------
+
+function ownedGroup(db, userId, id) {
+	return db
+		.prepare(
+			`SELECT g.* FROM session_groups g
+             JOIN workout_sessions ws ON ws.id = g.session_id
+            WHERE g.id = ? AND ws.user_id = ?`,
+		)
+		.get(id, userId);
+}
+
+export function addGroup(userId, date, name) {
+	const db = getDb();
+	const session = ensureSession(userId, date);
+	const next =
+		(db
+			.prepare("SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM session_groups WHERE session_id = ?")
+			.get(session.id).n) ?? 0;
+	return db
+		.prepare("INSERT INTO session_groups (session_id, name, color, order_index) VALUES (?, ?, NULL, ?)")
+		.run(session.id, (name || DEFAULT_GROUP_NAME).trim(), next).lastInsertRowid;
+}
+
+export function updateGroup(userId, id, { name, color }) {
+	const db = getDb();
+	const row = ownedGroup(db, userId, id);
+	if (!row) return false;
+	if (name !== undefined) db.prepare("UPDATE session_groups SET name = ? WHERE id = ?").run(String(name).trim() || row.name, id);
+	if (color !== undefined) db.prepare("UPDATE session_groups SET color = ? WHERE id = ?").run(color || null, id);
+	return true;
+}
+
+export function moveGroup(userId, id, direction) {
+	const db = getDb();
+	const row = ownedGroup(db, userId, id);
+	if (!row) return false;
+	const sibling = db
+		.prepare(
+			`SELECT * FROM session_groups
+              WHERE session_id = ? AND id != ? AND order_index ${direction === "up" ? "<" : ">"} ?
+              ORDER BY order_index ${direction === "up" ? "DESC" : "ASC"} LIMIT 1`,
+		)
+		.get(row.session_id, id, row.order_index);
+	if (!sibling) return true;
+	db.prepare("UPDATE session_groups SET order_index = ? WHERE id = ?").run(sibling.order_index, id);
+	db.prepare("UPDATE session_groups SET order_index = ? WHERE id = ?").run(row.order_index, sibling.id);
+	return true;
+}
+
+// Its exercises move out rather than being deleted with the block: losing logged sets
+// because someone cleared a superset label is the worse failure, and the day tree
+// already renders an ungrouped block.
+export function deleteGroup(userId, id) {
+	const db = getDb();
+	const row = ownedGroup(db, userId, id);
+	if (!row) return false;
+	db.prepare("UPDATE session_exercises SET group_id = NULL WHERE group_id = ?").run(id);
+	db.prepare("DELETE FROM session_groups WHERE id = ?").run(id);
 	return true;
 }
 
@@ -763,4 +887,127 @@ export function addTarget(userId, exerciseId, targetE1rmKg) {
 export function deleteTarget(userId, id) {
 	const db = getDb();
 	db.prepare("DELETE FROM exercise_targets WHERE id = ? AND user_id = ?").run(id, userId);
+}
+
+// --- plans (FitNotes routines: a named group of exercises you stamp onto a day) ------
+
+export function getTemplates(userId) {
+	const db = getDb();
+	const templates = db
+		.prepare("SELECT id, name, order_index FROM session_templates WHERE user_id = ? ORDER BY order_index, id")
+		.all(userId);
+	const groups = db.prepare(
+		`SELECT id, name, color, order_index FROM template_groups
+          WHERE template_id = ? ORDER BY order_index, id`,
+	);
+	const exercises = db.prepare(
+		`SELECT e.id, e.name, c.color AS category_color
+           FROM template_exercises te
+           JOIN exercises e ON e.id = te.exercise_id
+           LEFT JOIN exercise_categories c ON c.id = e.category_id
+          WHERE te.template_group_id = ? ORDER BY te.order_index, te.id`,
+	);
+	return templates
+		.map((t) => ({
+			...t,
+			groups: groups.all(t.id).map((g) => ({ ...g, exercises: exercises.all(g.id) })),
+		}))
+		// A plan with nothing in it is a row the importer left behind, not a choice.
+		.filter((t) => t.groups.some((g) => g.exercises.length > 0));
+}
+
+// Idempotent by design: the day's exercises are keyed on (session, exercise), so
+// re-applying a plan tops the day up instead of doubling every block.
+export function applyTemplate(userId, templateId, date) {
+	const db = getDb();
+	const template = db.prepare("SELECT id, name FROM session_templates WHERE id = ? AND user_id = ?").get(templateId, userId);
+	if (!template) return { error: "unknown plan", status: 404 };
+	const session = ensureSession(userId, date);
+	let added = 0;
+	for (const tg of db
+		.prepare("SELECT id, name, color FROM template_groups WHERE template_id = ? ORDER BY order_index, id")
+		.all(template.id)) {
+		const existing = db.prepare("SELECT id FROM session_groups WHERE session_id = ? AND name = ?").get(session.id, tg.name);
+		const groupId =
+			existing?.id ??
+			db
+				.prepare(
+					`INSERT INTO session_groups (session_id, name, color, order_index)
+                     VALUES (?, ?, ?, (SELECT COALESCE(MAX(order_index), -1) + 1 FROM session_groups WHERE session_id = ?))`,
+				)
+				.run(session.id, tg.name, tg.color, session.id).lastInsertRowid;
+		for (const te of db
+			.prepare("SELECT exercise_id FROM template_exercises WHERE template_group_id = ? ORDER BY order_index, id")
+			.all(tg.id)) {
+			if (db.prepare("SELECT 1 FROM session_exercises WHERE session_id = ? AND exercise_id = ?").get(session.id, te.exercise_id)) continue;
+			sessionExerciseFor(userId, date, te.exercise_id, groupId);
+			added += 1;
+		}
+	}
+	return { added, name: template.name };
+}
+
+export function createTemplateFromDay(userId, { date, name }) {
+	const db = getDb();
+	const session = getSessionRow(userId, date);
+	const rows = db
+		.prepare(
+			`SELECT se.group_id, se.exercise_id, se.order_index, g.name AS group_name, g.color AS group_color, g.order_index AS group_order
+              FROM session_exercises se
+              LEFT JOIN session_groups g ON g.id = se.group_id
+             WHERE se.session_id = ?
+             ORDER BY COALESCE(g.order_index, 9999), se.order_index, se.id`,
+		)
+		.all(session?.id ?? -1);
+	if (!rows.length) return { error: "nothing logged on that day", status: 400 };
+
+	const templateName = String(name || "").trim() || `Plan ${date}`;
+	const id = db
+		.prepare(
+			`INSERT INTO session_templates (user_id, name, order_index)
+              VALUES (?, ?, (SELECT COALESCE(MAX(order_index), -1) + 1 FROM session_templates WHERE user_id = ?))`,
+		)
+		.run(userId, templateName, userId).lastInsertRowid;
+
+	// Blocks are deduped by name because a plan has no block identity beyond its name,
+	// and a day's ungrouped exercises all land in one trailing block.
+	const groupIds = new Map();
+	let order = -1;
+	for (const row of rows) {
+		const key = row.group_name ?? null;
+		if (!groupIds.has(key)) {
+			order += 1;
+			groupIds.set(
+				key,
+				db.prepare("INSERT INTO template_groups (template_id, name, color, order_index) VALUES (?, ?, ?, ?)").run(id, key ?? DEFAULT_GROUP_NAME, row.group_color ?? null, order).lastInsertRowid,
+			);
+		}
+		db.prepare("INSERT INTO template_exercises (template_group_id, exercise_id, order_index) VALUES (?, ?, ?)").run(groupIds.get(key), row.exercise_id, row.order_index);
+	}
+	return { id, name: templateName };
+}
+
+// --- app settings (seeded by the importer, editable later in the UI) ------------------
+
+function settingNumber(userId, key, fallback) {
+	const raw = getSetting(userId, key)?.value;
+	if (raw === null || raw === undefined || String(raw).trim() === "") return fallback;
+	const n = Number(raw);
+	return Number.isFinite(n) ? n : fallback;
+}
+
+const flag = (userId, key) => settingNumber(userId, key, 1) === 1;
+
+// Rest seconds resolve per exercise first (ex.default_rest_seconds), then here — the
+// same order FitNotes uses, so an imported exercise keeps the pause it was logged with.
+export function getWorkoutSettings(userId) {
+	return {
+		restSeconds: settingNumber(userId, "workout_rest_seconds", 180),
+		restAutoStart: flag(userId, "workout_rest_auto_start"),
+		restVibrate: flag(userId, "workout_rest_vibrate"),
+		restSound: flag(userId, "workout_rest_sound"),
+		weightIncrement: settingNumber(userId, "workout_weight_increment", 1),
+		trackPrs: flag(userId, "workout_track_prs"),
+		markComplete: flag(userId, "workout_mark_complete"),
+	};
 }
