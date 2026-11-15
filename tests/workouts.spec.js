@@ -166,7 +166,7 @@ test.describe("Workout tab", () => {
 		}
 	});
 
-	test("day view logs a set, prefills, and stamps a plan onto an empty day", async ({ page }) => {
+	test("day view: a plan queues as a checklist, sets log as editable rows", async ({ page, request }) => {
 		// A date ahead of everything in the history, so the day starts empty and the
 		// prefill still has something to reach back to.
 		const scratch = localDate(1);
@@ -185,10 +185,20 @@ test.describe("Workout tab", () => {
 			await expect(page.locator(".back-to-today")).toBeVisible();
 			await expect(page.locator(".ex")).toHaveCount(0);
 
+			// A plan used to dump its whole exercise list onto the day. It now queues, and
+			// the day stays empty until you tick something in.
 			// `exact` because "Save as plan" also contains "Plan".
 			await page.getByRole("button", { name: "Plan", exact: true }).click();
 			await expect(page.locator(".sheet .row").first()).toBeVisible();
 			await page.locator(".sheet .row").first().click();
+			await expect(page.locator(".checklist")).toBeVisible();
+			await expect(page.locator(".check-row").first()).toBeVisible();
+			await expect(page.locator(".ex")).toHaveCount(0);
+
+			const planRows = await page.locator(".check-row").count();
+			await page.locator(".check-row").first().click();
+			await expect.poll(() => page.locator(".ex").count()).toBe(1);
+			await expect(page.locator(".checklist .block-count")).toContainText(`1/${planRows}`);
 
 			const first = page.locator(".ex").first();
 			await expect(first).toBeVisible();
@@ -200,17 +210,39 @@ test.describe("Workout tab", () => {
 			await first.locator(".entry .num").first().fill("22.5");
 			await first.locator(".entry .num").nth(1).fill("9");
 			await first.locator(".log").click();
-			await expect(first.locator(".chip").first()).toContainText("22.5");
-			await expect(first.locator(".chip").first()).toContainText("9");
 
-			await expect(page.locator(".rest")).toBeVisible();
-			await page.locator(".rest .mini").last().click();
-			await expect(page.locator(".rest")).toHaveCount(0);
+			// The set landed as a row, and the row is the editor: no tap-into-edit-mode.
+			await expect(first.locator(".set-row")).toHaveCount(1);
+			await expect(first.locator(".set-row input").first()).toHaveValue("22.5");
+			await expect(first.locator(".set-row input").nth(1)).toHaveValue("9");
 
-			await first.locator(".chip").first().click();
-			await page.locator(".edit .num").nth(1).fill("5");
-			await page.locator(".edit .mini.ok").click();
-			await expect(first.locator(".chip").first()).toContainText("5");
+			// Two rest cards exist at once (mobile bar, desktop sidebar card) and CSS
+			// picks one, so the spec has to name the one its viewport shows.
+			await expect(page.locator(".rest-slot .rest")).toBeVisible();
+			await expect(page.locator(".rail-rest")).not.toBeVisible();
+			await page.locator(".rest-slot .mini").last().click();
+			await expect(page.locator(".rest-slot .rest")).toHaveCount(0);
+
+			// Editing a logged set is just typing in it and leaving the field.
+			await first.locator(".set-row input").nth(1).fill("5");
+			await first.locator(".set-row input").nth(1).blur();
+			await expect.poll(async () => {
+				const res = await request.get(api(`day?date=${scratch}`), { headers: { Authorization: `Bearer ${await mintToken()}` } });
+				const body = await res.json();
+				return body.exercises[0].sets[0].reps;
+			}).toBe(5);
+
+			// Ticking a set is "that one is done", which is what arms the break. A set
+			// logged with markComplete on arrives already ticked, so un-tick and re-tick:
+			// the re-tick is the "I fixed a mistake, give me my break back" case.
+			await first.locator(".set-row .tool.tick").click();
+			await expect(first.locator(".set-row").first()).not.toHaveClass(/done/);
+			await expect(page.locator(".rest-slot .rest")).toHaveCount(0);
+
+			await first.locator(".set-row .tool.tick").click();
+			await expect(first.locator(".set-row").first()).toHaveClass(/done/);
+			await expect(page.locator(".rest-slot .rest")).toBeVisible();
+			await page.locator(".rest-slot .mini").last().click();
 
 			const withPlan = await page.locator(".ex").count();
 			await page.getByRole("button", { name: "＋ Exercise" }).click();
@@ -221,6 +253,54 @@ test.describe("Workout tab", () => {
 
 			await page.locator(".ex").last().locator(".tool.danger").click();
 			await expect.poll(() => page.locator(".ex").count()).toBe(withPlan);
+		} finally {
+			await wipeDay(scratch);
+		}
+	});
+
+	test("category chips filter the exercise library", async ({ page }) => {
+		await openWorkout(page);
+		await page.locator(".seg-btn", { hasText: "Exercises" }).first().click();
+		await expect(page.locator(".table .row").first()).toBeVisible();
+		const everything = await page.locator(".table .row").count();
+
+		const chip = page.locator(".chips button.chip", { hasText: "Chest" }).first();
+		await chip.click();
+		await expect.poll(() => page.locator(".table .row").count()).toBeLessThan(everything);
+		await expect(chip).toHaveClass(/active/);
+
+		// The chip is a toggle, so tapping it again is the way back - no separate clear.
+		await chip.click();
+		await expect.poll(() => page.locator(".table .row").count()).toBe(everything);
+	});
+
+	test("from 1360px up the rest moves to the right sidebar", async ({ page }) => {
+		const scratch = localDate(2);
+		await wipeDay(scratch);
+		try {
+			await page.setViewportSize({ width: 1440, height: 900 });
+			await openWorkout(page);
+			await page.locator(".day-head .arrow").nth(1).click();
+			await expect(page.locator(".day-head .arrow")).toHaveCount(2);
+
+			await page.getByRole("button", { name: "＋ Exercise" }).click();
+			await page.locator(".sheet .search").fill("Lat Pulldown");
+			await page.locator(".sheet .row").first().click();
+			await expect(page.locator(".ex")).toHaveCount(1);
+
+			const first = page.locator(".ex").first();
+			await first.locator(".entry .num").first().fill("20");
+			await first.locator(".entry .num").nth(1).fill("10");
+			await first.locator(".log").click();
+
+			// The sticky bar is for phones; on a desktop width the same countdown belongs
+			// in the sidebar rail, and exactly one of the two is on screen.
+			await expect(page.locator(".rail-rest")).toBeVisible();
+			await expect(page.locator(".rail-rest .rest-time")).toBeVisible();
+			await expect(page.locator(".rest-slot .rest")).not.toBeVisible();
+
+			await page.locator(".rail-rest .mini").last().click();
+			await expect(page.locator(".rail-rest")).toHaveCount(0);
 		} finally {
 			await wipeDay(scratch);
 		}

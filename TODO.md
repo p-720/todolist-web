@@ -330,3 +330,32 @@ scale, tap targets ≥44px, hover/press feedback on every control, no filler cop
       exercise that has sets needs `page.on('dialog')` handled, and `getByRole` name
       matching is substring-ish — "Plan" also hits "Save as plan" without `exact: true`.
 - [ ] 8. exercise editor + category CRUD screens
+
+### Follow-ups from using it (2026-11-15)
+
+- [x] 1. Sets log as **rows with live inputs**, not chips you tap into an edit mode. Each
+      row commits on blur/Enter via `PATCH /sets/:id` and updates optimistically from the
+      response — reloading the day on every blur rebuilt the rows and stole focus the
+      instant you tabbed out of the weight box.
+- [x] 2. Max reps ever done at the weight you typed, under every row. The lookup
+      (`bestRepsForWeight`: exact bucket, else the heaviest bucket under it) and the
+      per-exercise `bestRepsByWeight` buckets on the day payload.
+      — the UI half shipped with the lookup stubbed to null because the payload half
+        landed later; un-stub `bestAt()` in `WorkoutDay.svelte` when it is there.
+- [x] 3. A plan is a **checklist**, not a paste. Tapping one queues it (`planQueue` store);
+      the day stays empty until you tick exercises in, `＋ all` is the explicit shortcut.
+      The old `POST /templates/:id/apply` endpoint is now unused by the UI.
+      — queued plans do not survive a reload; that needs a column on workout_sessions.
+- [x] 4. Category chips filter the library (`?categoryId=`), toggle off by re-tapping.
+- [x] 5. Scrolling: the workout view had no scroll region while Goals and Stats each own
+      one, so `.app-container`'s `height:100dvh; overflow:hidden` clipped History, Records
+      and any busy Day below the tab bar with nothing to scroll. Added `.workout-scroll`
+      and made the tab bar sticky inside it.
+- [x] 6. Ticking a set arms the break (and re-ticking re-arms it). Un-ticking does not —
+      that is a mistake being corrected, not a set being finished.
+- [x] 7. The rest timer moved to a module store (`stores/rest.js`) so it survives the day
+      view unmounting, and renders as a sticky bar below 1360px and as a right-sidebar
+      card from 1360px up. Expiry sound/vibration live in `sfx.js`, registered by the page,
+      because the hook a component owned died with it while the countdown went on.
+      — `.rail-block { display: flex }` inside the 900px media query beat the base
+        `.rail-rest { display: none }` by source order, so the countdown showed twice.

@@ -1,14 +1,14 @@
-// M2 screenshot pass: Day view, exercise picker, plan sheet, live rest timer.
+// Screenshot pass for the day-log rework: editable set rows, the plan checklist, the
+// category filter, and where the rest timer lives at each width.
 // Anything logged here goes on a scratch date that the script wipes at the end.
 import { firefox } from "playwright-core";
 import Database from "better-sqlite3";
 import { signUserToken } from "../auth-server.js";
 
 const BASE = "http://localhost:5173/pomotask";
-const DB = "data/pomotasker.db";
-const SHOT = "/tmp/m2";
-const db = new Database(DB);
-const user = db.prepare("SELECT id FROM users WHERE username = 'p720'").get();
+const SHOT = "/tmp/m3";
+const db = new Database("data/pomotasker.db");
+const user = db.prepare("SELECT id, username FROM users WHERE username = 'p720'").get();
 const token = await signUserToken({ id: user.id, username: user.username });
 
 const localDate = (days) => {
@@ -16,7 +16,7 @@ const localDate = (days) => {
 	d.setDate(d.getDate() + days);
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
-const scratch = localDate(3);
+const scratch = localDate(4);
 const wipe = (date) => {
 	const sids = db.prepare("SELECT id FROM workout_sessions WHERE user_id = ? AND date = ?").all(user.id, date).map((r) => r.id);
 	if (!sids.length) return;
@@ -26,63 +26,78 @@ const wipe = (date) => {
 	db.prepare(`DELETE FROM session_groups WHERE session_id IN (${q})`).run(...sids);
 	db.prepare(`DELETE FROM workout_sessions WHERE id IN (${q})`).run(...sids);
 };
-wipe(scratch);
 
-const browser = await firefox.launch({ headless: true });
 const views = [
 	["phone", 390, 844],
-	["tablet", 900, 1200],
 	["desktop", 1440, 900],
 ];
 
 for (const [name, width, height] of views) {
+	const browser = await firefox.launch({ headless: true });
 	const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2 });
 	await ctx.addCookies([{ name: "pomo_token", value: token, url: BASE }]);
 	const page = await ctx.newPage();
 	await page.goto(BASE + "/", { waitUntil: "networkidle" });
 	const nav = page.getByText("Workout", { exact: true });
 	for (let i = 0; i < (await nav.count()); i++) if (await nav.nth(i).isVisible()) { await nav.nth(i).click(); break; }
-	await page.waitForSelector(".day-head .date", { timeout: 15000 });
-	await page.waitForTimeout(700);
-	await page.screenshot({ path: `${SHOT}-day-${name}.png`, fullPage: false });
+	await page.waitForSelector(".seg.tabs", { timeout: 15000 });
 
-	// exercise picker
-	await page.getByRole("button", { name: "＋ Exercise" }).click();
-	await page.waitForSelector(".sheet .row", { timeout: 10000 });
-	if (width <= 500) await page.waitForTimeout(200);
-	await page.screenshot({ path: `${SHOT}-picker-${name}.png` });
-	await page.locator(".scrim").first().click({ position: { x: 5, y: 5 } }).catch(() => {});
-	await page.waitForTimeout(400);
+	// A clean future day, so the shots show exactly what this script logged.
+	wipe(scratch);
+	for (let i = 0; i < 4; i++) { await page.locator(".day-head .arrow").nth(1).click(); await page.waitForTimeout(350); }
 
-	// plan sheet
-	await page.getByRole("button", { name: "Plan", exact: true }).click();
-	await page.waitForSelector(".sheet .row", { timeout: 10000 });
-	await page.waitForTimeout(300);
-	await page.screenshot({ path: `${SHOT}-plans-${name}.png` });
-	await page.locator(".scrim").first().click({ position: { x: 5, y: 5 } }).catch(() => {});
-	await page.waitForTimeout(400);
-
-	// rest timer: stamp a plan on an empty future day, log one set, shoot the bar
-	wipe(scratch); // per viewport, else the second run logs "already on this day"
-	// Nudge forward to the scratch date ("next day" is the second arrow).
-	for (let i = 0; i < 3; i++) { await page.locator(".day-head .arrow").nth(1).click(); await page.waitForTimeout(400); }
+	// A plan is queued, not dumped: two exercises ticked in by hand.
 	await page.getByRole("button", { name: "Plan", exact: true }).click();
 	await page.waitForSelector(".sheet .row", { timeout: 10000 });
 	await page.locator(".sheet .row").first().click();
-	await page.waitForSelector(".ex .entry", { timeout: 10000 });
+	await page.waitForSelector(".checklist", { timeout: 8000 });
+	await page.locator(".check-row").first().click();
+	await page.waitForTimeout(700);
+	await page.locator(".check-row").nth(1).click();
+	await page.waitForTimeout(900);
+
+	// One logged set per exercise, the second ticked so "done" and the star both show.
+	const exs = page.locator(".ex");
+	for (let i = 0; i < (await exs.count()); i++) {
+		const ex = exs.nth(i);
+		const w = ["22.5", "3"][i] ?? "10";
+		await ex.locator(".entry .num").first().fill(w);
+		await ex.locator(".entry .num").nth(1).fill(String(8 + i));
+		await ex.locator(".log").click();
+		await page.waitForTimeout(500);
+	}
+	await page.locator(".rest-slot .mini, .rail-rest .mini").last().click().catch(() => {});
+	await page.waitForTimeout(300);
+
+	// A second set on the first exercise, then tick it: that is the break-restart state.
+	await exs.first().locator(".entry .num").first().fill("25");
+	await exs.first().locator(".log").click();
+	await page.waitForTimeout(600);
+	await exs.first().locator(".set-row").nth(1).locator(".tool.tick").click();
 	await page.waitForTimeout(400);
-	await page.screenshot({ path: `${SHOT}-plan-applied-${name}.png` });
-	const first = page.locator(".ex").first();
-	await first.locator(".entry .num").first().fill("22.5");
-	await first.locator(".entry .num").nth(1).fill("9");
-	await first.locator(".log").click();
-	await page.waitForSelector(".rest", { timeout: 10000 });
-	await page.waitForTimeout(2200);
-	await page.screenshot({ path: `${SHOT}-rest-${name}.png` });
+
+	await page.screenshot({ path: `${SHOT}-day-${name}.png`, fullPage: false });
+	await page.screenshot({ path: `${SHOT}-rest-${name}.png`, fullPage: false });
+
+	// Where did the countdown go at this width?
+	const restIn = await page.evaluate(() => ({
+		bar: !!document.querySelector(".rest-slot .rest")?.offsetParent,
+		rail: !!document.querySelector(".rail-rest")?.offsetParent,
+	}));
+	console.log(`${name} (${width}px): rest in bar=${restIn.bar} rail=${restIn.rail}`);
+
+	// Dismiss the rest, then the category filter on the library.
+	await page.locator(".rest-slot .mini, .rail-rest .mini").last().click().catch(() => {});
+	await page.locator(".seg-btn", { hasText: "Exercises" }).first().click();
+	await page.waitForSelector(".table .row", { timeout: 10000 });
+	await page.locator(".chips button.chip", { hasText: "Chest" }).first().click();
+	await page.waitForTimeout(900);
+	await page.screenshot({ path: `${SHOT}-filtered-${name}.png` });
+
 	await ctx.close();
+	await browser.close();
 }
 
-await browser.close();
 wipe(scratch);
 db.close();
 console.log("shots written");

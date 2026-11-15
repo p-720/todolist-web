@@ -17,6 +17,9 @@
   let pbs = { events: [], leaders: [] };
   let exercises = [];
   let categories = [];
+  // A category chip is a filter, not a label. The library is 114 rows deep, and
+  // "show me chest" is the only way anyone finds anything in it.
+  let categoryFilter = null;
 
   let openExerciseId = null;
   let overview = null;
@@ -69,6 +72,16 @@
       historyCursor = more[more.length - 1].date;
     } else {
       historyCursor = null;
+    }
+  }
+
+  async function filterCategory(id) {
+    categoryFilter = categoryFilter === id ? null : id;
+    try {
+      exercises = await getJson(`exercises?orderBy=recent${categoryFilter ? `&categoryId=${categoryFilter}` : ''}`);
+    } catch (e) {
+      error = 'Could not filter by that category.';
+      console.error(e);
     }
   }
 
@@ -298,8 +311,13 @@
     {:else}
       {#if categories.length}
         <div class="chips">
-          {#each categories as cat}
-            <span class="chip" style="background: {cat.color}26; color: {cat.color}">{cat.name}</span>
+          <button class="chip ghost" class:active={!categoryFilter} on:click={() => filterCategory(null)}>All</button>
+          {#each categories as cat (cat.id)}
+            <button
+              class="chip"
+              class:active={categoryFilter === cat.id}
+              style="background: {cat.color}{categoryFilter === cat.id ? '4d' : '26'}; color: {cat.color}"
+              on:click={() => filterCategory(cat.id)}>{cat.name}</button>
           {/each}
         </div>
       {/if}
@@ -404,6 +422,12 @@
 
   .tabs {
     margin-bottom: 12px;
+    /* The scroller is inside .workout-scroll, so this sticks to that box and stays
+       reachable while a long History or Records list scrolls under it. */
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    background: var(--bg);
   }
 
   .seg-btn {
@@ -482,6 +506,26 @@
     padding: 3px 9px;
     font-size: 11px;
     font-weight: 600;
+  }
+
+  /* The same pill is a label in the exercise header and a filter in the library, so the
+     button-only affordances go here rather than on .chip itself. */
+  button.chip {
+    border: 1px solid transparent;
+    cursor: pointer;
+  }
+
+  button.chip:hover {
+    filter: brightness(1.2);
+  }
+
+  button.chip.active {
+    border-color: currentColor;
+  }
+
+  .chip.ghost {
+    background: #2a2e3f;
+    color: #cdd6f4;
   }
 
   .chips {

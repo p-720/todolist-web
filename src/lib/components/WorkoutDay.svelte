@@ -2,7 +2,9 @@
   import { onMount, onDestroy } from 'svelte';
   import dayjs from 'dayjs';
   import { base } from '$app/paths';
-  import { createRestTimer } from '$lib/rest-timer.js';
+  import { restState, configureRest, startRest, stopRest } from '$lib/stores/rest.js';
+  import { clearPlanQueue, planQueue, queuePlan } from '$lib/stores/plan.js';
+  import RestTimerCard from '$lib/components/RestTimerCard.svelte';
 
   export let date;
   export let onOpenExercise = null;
@@ -12,8 +14,9 @@
   let day = { groups: [], exercises: [] };
   let settings = { restSeconds: 180, restAutoStart: true, restVibrate: true, restSound: true, weightIncrement: 1, markComplete: true };
   let draft = {};
-  let editing = null;
-  let editDraft = { weight: '', reps: '' };
+  // set.id -> { weight, reps } as strings, because a number input fights you while
+  // you type "22.". Committed on change; the server's answer overwrites it then.
+  let rowDraft = {};
   let busy = false;
   let flash = null;
   let picker = { open: false, q: '', results: [], groupId: null, loading: false };
@@ -22,8 +25,6 @@
   let renameDraft = '';
   let planSaving = false;
   let planName = '';
-  let timer = null;
-  let timerUi = null;
   let searchTimer = null;
 
   async function getJson(url) {
@@ -69,12 +70,18 @@
   // fills rows the user has not touched yet, so typing is never clobbered.
   function seedDrafts() {
     const next = { ...draft };
+    const rows = { ...rowDraft };
     for (const ex of day.exercises) {
-      if (next[ex.id]) continue;
-      const last = ex.last?.sets?.slice(-1)[0];
-      next[ex.id] = { weight: last ? last.weight : 0, reps: last ? last.reps : 0 };
+      if (!next[ex.id]) {
+        const last = ex.last?.sets?.slice(-1)[0];
+        next[ex.id] = { weight: last ? last.weight : 0, reps: last ? last.reps : 0 };
+      }
+      // Only missing rows get seeded: an existing entry may be mid-typing, and a
+      // reload from a neighbour's action would otherwise eat what you typed.
+      for (const s of ex.sets || []) if (!rows[s.id]) rows[s.id] = { weight: String(s.weight), reps: String(s.reps) };
     }
     draft = next;
+    rowDraft = rows;
   }
 
   async function addSet(ex) {
@@ -96,13 +103,14 @@
       });
       const sets = (ex.sets || []).concat({ id: res.id, weight, reps, isComplete: !!settings.markComplete, orderIndex: (ex.sets?.length || 0), isRecord: !!res.isRepMax });
       ex.sets = sets;
+      rowDraft = { ...rowDraft, [res.id]: { weight: String(weight), reps: String(reps) } };
       // The next row should offer what you just lifted, not what the previous session
-      // ended on — that is the whole point of the prefill while you are mid-workout.
+      // ended on - that is the whole point of the prefill while you are mid-workout.
       draft = { ...draft, [ex.id]: { weight, reps } };
       day.exercises = [...day.exercises];
       day = { ...day };
       if (res.prLabel) say(res.prLabel);
-      startRest(ex);
+      restFor(ex);
     } catch (e) {
       say(`Could not log that set: ${e.message}`, 'warn');
     } finally {
@@ -110,32 +118,42 @@
     }
   }
 
-  function startEdit(set) {
-    editing = set.id;
-    editDraft = { weight: String(set.weight), reps: String(set.reps) };
-  }
-
-  async function commitEdit(set) {
-    const weight = Number(editDraft.weight);
-    const reps = Number(editDraft.reps);
-    if (!Number.isFinite(weight) || !Number.isFinite(reps)) {
-      editing = null;
+  // Every logged set is an editable row now, so a change to either number commits on
+  // blur/Enter. Committed optimistically from the PATCH response instead of reloading
+  // the day: a reload rebuilt the rows and stole focus the instant you tabbed out of
+  // the weight box, which makes fixing a typo miserable.
+  async function saveSet(ex, set) {
+    const d = rowDraft[set.id];
+    if (!d) return;
+    const weight = Number(d.weight);
+    const reps = Number(d.reps);
+    if (!Number.isFinite(weight) || !Number.isFinite(reps) || weight < 0 || reps <= 0) {
+      say('Weight and reps have to be numbers.', 'warn');
+      rowDraft = { ...rowDraft, [set.id]: { weight: String(set.weight), reps: String(set.reps) } };
       return;
     }
+    if (weight === set.weight && reps === set.reps) return;
     try {
-      await send('PATCH', `sets/${set.id}`, { weight, reps });
-      editing = null;
-      await loadDay();
-    } catch (e) {
-      say(`Could not change that set: ${e.message}`, 'warn');
+      const res = await send('PATCH', `sets/${set.id}`, { weight, reps });
+      set.weight = Math.round(res.set.weight_kg * 100) / 100;
+      set.reps = res.set.reps;
+      set.isComplete = !!res.set.is_complete;
+      day = { ...day };
+    } catch {
+      say('Could not save that set.', 'warn');
+      rowDraft = { ...rowDraft, [set.id]: { weight: String(set.weight), reps: String(set.reps) } };
     }
   }
 
-  async function toggleComplete(set) {
+  async function toggleComplete(ex, set) {
+    const next = !set.isComplete;
     try {
-      await send('PATCH', `sets/${set.id}`, { isComplete: !set.isComplete });
-      set.isComplete = !set.isComplete;
+      await send('PATCH', `sets/${set.id}`, { isComplete: next });
+      set.isComplete = next;
       day = { ...day };
+      // Ticking a set IS finishing it, so the break is the whole reason the tick exists:
+      // ticking again (un-ticking a mistake, then the real thing) has to restart the clock.
+      if (next) restFor(ex);
     } catch (e) {
       say('Could not tick that set.', 'warn');
     }
@@ -144,7 +162,6 @@
   async function deleteSet(set) {
     try {
       await send('DELETE', `sets/${set.id}`);
-      editing = null;
       await loadDay();
     } catch (e) {
       say('Could not delete that set.', 'warn');
@@ -265,15 +282,45 @@
     }
   }
 
-  async function applyPlan(template) {
+  // A plan is a checklist, not a paste: tapping it queues it and you tick exercises in
+  // one at a time, so a session you only half did logs only what you actually did.
+  function queuePlanFrom(template) {
+    queuePlan(template);
+    plans.open = false;
+    say(`${template.name} queued - tick exercises in as you do them`);
+  }
+
+  function clearQueue() {
+    clearPlanQueue();
+  }
+
+  // Queued exercises land in the last block you have, or ungrouped. FitNotes keeps a
+  // routine's own blocks; that needs the plan's group names carried through the POST,
+  // which is a server change, so the day stays flat for now.
+  function defaultGroupId() {
+    return day.groups.length ? day.groups[day.groups.length - 1].id : null;
+  }
+
+  async function addFromPlan(item) {
     try {
-      const res = await send('POST', `templates/${template.id}/apply`, { date });
-      plans.open = false;
-      say(res.added ? `${template.name}: added ${res.added} exercise${res.added === 1 ? '' : 's'}` : `${template.name} was already on this day`);
+      await send('POST', 'day/exercises', { date, exerciseId: item.exerciseId, groupId: defaultGroupId() });
       await loadDay();
     } catch (e) {
-      say('Could not apply that plan.', 'warn');
+      say(`Could not add ${item.name}.`, 'warn');
     }
+  }
+
+  async function addAllFromPlan() {
+    const items = pending.map((p) => p.item);
+    for (const item of items) {
+      try {
+        await send('POST', 'day/exercises', { date, exerciseId: item.exerciseId, groupId: defaultGroupId() });
+      } catch (e) {
+        say(`Could not add ${item.name}.`, 'warn');
+        break;
+      }
+    }
+    await loadDay();
   }
 
   async function saveAsPlan() {
@@ -292,43 +339,28 @@
   }
 
   // --- rest timer ----------------------------------------------------------
+  // The clock lives in $lib/stores/rest.js so it survives this view unmounting; only
+  // the length belongs here, because it is per exercise.
 
   function restSecondsFor(ex) {
     return ex?.default_rest_seconds || settings.restSeconds || 0;
   }
 
-  function startRest(ex) {
+  function restFor(ex) {
     const seconds = restSecondsFor(ex);
-    if (!timer || !seconds) return;
-    timer.start(seconds);
+    if (seconds) startRest(seconds);
   }
 
-  function stopRest() {
-    timer?.stop();
+  // Best reps ever done at this load, so "is 9 reps good for 22.5 kg?" is answerable
+  // without leaving the screen. null when you have never touched that weight.
+  function bestAt(_ex, _weight) {
+    return null; // TEMP while the day payload lands
   }
 
-  function beep() {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
-    try {
-      const ctx = new Ctx();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.frequency.value = 880;
-      gain.gain.value = 0.08;
-      osc.connect(gain).connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.25);
-      osc.onended = () => ctx.close();
-    } catch {
-      /* autoplay policy can refuse until a gesture; the vibration still fires */
-    }
-  }
-
-  function mmss(seconds) {
-    const s = Math.max(0, Math.ceil(seconds));
-    const m = Math.floor(s / 60);
-    return `${m}:${String(s % 60).padStart(2, '0')}`;
+  function hintFor(ex, weight) {
+    const best = bestAt(ex, weight);
+    if (!best) return '';
+    return best.exact ? `best ever at ${best.weight} kg: ${best.reps} reps` : `best at ${best.weight} kg (under this): ${best.reps} reps`;
   }
 
   function say(text, tone = 'good') {
@@ -353,6 +385,14 @@
   $: isToday = date === dayjs().format('YYYY-MM-DD');
   $: if (date && !loading) loadDay();
 
+  $: queue = $planQueue;
+  // What the queued plan still expects that this day does not have yet. Recomputed off
+  // the day tree, so logging an exercise by hand reticks the checklist for free.
+  $: pending = (queue?.items || [])
+    .map((item) => ({ item, onDay: day.exercises.some((e) => e.exercise_id === item.exerciseId) }))
+    .filter((p) => !p.onDay);
+  $: queuedDone = queue ? queue.items.length - pending.length : 0;
+
   onMount(async () => {
     try {
       settings = await getJson('settings');
@@ -360,18 +400,14 @@
       /* defaults are sane; a missing settings row must not block the day */
     }
     await loadDay();
-    timer = createRestTimer({
-      duration: settings.restSeconds,
-      onChange: (state) => (timerUi = state),
-      notify: ({ sound, vibrate }) => {
-        if (vibrate && navigator.vibrate) navigator.vibrate([140, 60, 140]);
-        if (sound) beep();
-      },
-    });
+    // Only the length and the two switches are pushed up. The expiry sound and buzz are
+    // registered once by the page, because the countdown outlives this component.
+    configureRest({ duration: settings.restSeconds, sound: settings.restSound, vibrate: settings.restVibrate });
   });
 
   onDestroy(() => {
-    timer?.stop();
+    // Deliberately not stopping the rest: switching tabs mid-break is normal, and the
+    // clock now lives in a store so the bar and the rail can keep showing it.
     clearTimeout(searchTimer);
   });
 </script>
@@ -456,28 +492,46 @@
           {/if}
 
           {#if ex.sets.length}
-            <div class="sets">
-              {#each ex.sets as set (set.id)}
-                {#if editing === set.id}
-                  <div class="edit">
-                    <input class="num" inputmode="decimal" bind:value={editDraft.weight} aria-label="Weight" />
+            <div class="set-list">
+              {#each ex.sets as set, i (set.id)}
+                {#if rowDraft[set.id]}
+                  {@const hint = hintFor(ex, rowDraft[set.id].weight)}
+                  <div class="set-row" class:done={set.isComplete} class:record={set.isRecord}>
+                    <span class="set-n">{i + 1}</span>
+                    <input
+                      class="num"
+                      inputmode="decimal"
+                      bind:value={rowDraft[set.id].weight}
+                      on:change={() => saveSet(ex, set)}
+                      on:keydown={(e) => e.key === 'Enter' && e.target.blur()}
+                      aria-label="Set {i + 1} weight"
+                    />
                     <span class="unit">kg</span>
-                    <input class="num" inputmode="numeric" bind:value={editDraft.reps} aria-label="Reps" />
-                    <button class="mini ok" on:click={() => commitEdit(set)}>ok</button>
-                    <button class="mini" on:click={() => (editing = null)}>✕</button>
+                    <input
+                      class="num num-reps"
+                      inputmode="numeric"
+                      bind:value={rowDraft[set.id].reps}
+                      on:change={() => saveSet(ex, set)}
+                      on:keydown={(e) => e.key === 'Enter' && e.target.blur()}
+                      aria-label="Set {i + 1} reps"
+                    />
+                    <span class="unit">reps</span>
+                    {#if set.isRecord}<span class="star" title="Personal record">★</span>{/if}
+                    <span class="set-tools">
+                      <button
+                        class="tool tick"
+                        class:on={set.isComplete}
+                        on:click={() => toggleComplete(ex, set)}
+                        title="Tick when the set is done - it starts the rest"
+                        aria-label="Mark set {i + 1} {set.isComplete ? 'not done' : 'done'}">✓</button>
+                      <button class="tool" on:click={() => moveSet(set, 'up')} aria-label="Move set up">↑</button>
+                      <button class="tool" on:click={() => moveSet(set, 'down')} aria-label="Move set down">↓</button>
+                      <button class="tool danger" on:click={() => deleteSet(set)} aria-label="Delete set">✕</button>
+                    </span>
                   </div>
-                {:else}
-                  <button
-                    class="chip"
-                    class:record={set.isRecord}
-                    class:open={!set.isComplete}
-                    on:click={() => startEdit(set)}
-                    on:contextmenu|preventDefault={() => toggleComplete(set)}
-                    title="Tap to edit · long-press/right-click to tick"
-                  >
-                    <span class="chip-w">{set.weight}</span><span class="chip-x">×</span><span class="chip-r">{set.reps}</span>
-                    {#if set.isRecord}<span class="star">★</span>{/if}
-                  </button>
+                  {#if hint}
+                    <p class="set-hint">{hint}</p>
+                  {/if}
                 {/if}
               {/each}
             </div>
@@ -501,14 +555,41 @@
             />
             <span class="unit">reps</span>
             <button class="log" on:click={() => addSet(ex)} disabled={busy}>Log</button>
-            <button class="rest-set" on:click={() => startRest(ex)} title="Rest {restSecondsFor(ex)}s">⏱ {Math.round(restSecondsFor(ex) / 60 * 10) / 10}m</button>
+            <button class="rest-set" on:click={() => restFor(ex)} title="Rest {restSecondsFor(ex)}s">⏱ {Math.round(restSecondsFor(ex) / 60 * 10) / 10}m</button>
           </div>
+          {#if hintFor(ex, draft[ex.id].weight)}
+            <p class="set-hint next">{hintFor(ex, draft[ex.id].weight)}</p>
+          {/if}
         </article>
       {/each}
 
       <button class="add-here" on:click={() => openPicker(group.id)}>＋ Add exercise here</button>
     </section>
   {/each}
+
+  {#if queue}
+    <section class="block checklist">
+      <header class="block-head">
+        <span class="block-name">{queue.name}</span>
+        <span class="block-count">{queuedDone}/{queue.items.length}</span>
+        <span class="block-tools">
+          <button class="tool" on:click={addAllFromPlan} title="Add every exercise still missing">＋ all</button>
+          <button class="tool danger" on:click={clearQueue} aria-label="Clear the queued plan">✕</button>
+        </span>
+      </header>
+      {#each queue.items as item (item.exerciseId)}
+        {@const onDay = day.exercises.some((e) => e.exercise_id === item.exerciseId)}
+        <button class="check-row" class:on={onDay} disabled={onDay} on:click={() => !onDay && addFromPlan(item)}>
+          <span class="box">{onDay ? '✓' : '＋'}</span>
+          <span class="dot" style="background: {item.categoryColor || '#6c7086'}"></span>
+          <span class="row-name">{item.name}</span>
+        </button>
+      {/each}
+      {#if !pending.length}
+        <p class="note">Every exercise from {queue.name} is on this day.</p>
+      {/if}
+    </section>
+  {/if}
 
   {#if picker.open}
     <div class="scrim" on:click={() => (picker.open = false)} role="presentation">
@@ -545,9 +626,9 @@
           <div class="list">
             {#each plans.items as t (t.id)}
               {@const n = t.groups.reduce((a, g) => a + g.exercises.length, 0)}
-              <button class="row" on:click={() => applyPlan(t)}>
+              <button class="row" class:active={$planQueue?.id === t.id} on:click={() => queuePlanFrom(t)}>
                 <span class="row-name">{t.name}</span>
-                <span class="row-num">{n} exercise{n === 1 ? '' : 's'}</span>
+                <span class="row-num">{$planQueue?.id === t.id ? 'queued' : `${n} exercise${n === 1 ? '' : 's'}`}</span>
               </button>
             {/each}
           </div>
@@ -556,19 +637,9 @@
     </div>
   {/if}
 
-  {#if timerUi && timerUi.status !== 'idle'}
-    <div class="rest">
-      <div class="rest-bar"><div class="rest-fill" style="width: {timer.progress() * 100}%"></div></div>
-      <div class="rest-row">
-        <span class="rest-time">{mmss(timerUi.remaining)}<span class="rest-label">rest</span></span>
-        <span class="rest-tools">
-          <button class="mini" on:click={() => timer.add(-30)}>−30s</button>
-          <button class="mini" on:click={() => timer.add(30)}>+30s</button>
-          <button class="mini" on:click={stopRest}>✕</button>
-        </span>
-      </div>
-    </div>
-  {/if}
+  <div class="rest-slot">
+    <RestTimerCard variant="bar" />
+  </div>
 {/if}
 
 <style>
@@ -794,43 +865,68 @@
     margin: 4px 0 8px 16px;
   }
 
-  .sets {
+  /* Logged sets are rows with live inputs (FitNotes' log screen), not chips you have
+     to tap into an edit mode. Two columns stay aligned because the number boxes share
+     one width. */
+  .set-list {
+    margin: 0 0 8px 16px;
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-bottom: 8px;
-    margin-left: 16px;
+    flex-direction: column;
+    gap: 4px;
   }
 
-  .chip {
-    background: #2a2e3f;
-    border: 1px solid #363a4f;
-    border-radius: 8px;
-    color: #cdd6f4;
-    font-size: 14px;
-    font-variant-numeric: tabular-nums;
-    padding: 6px 9px;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: baseline;
-    gap: 1px;
+  .set-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    padding: 2px 4px 2px 0;
   }
 
-  .chip.open {
+  .set-row.done {
     opacity: 0.55;
   }
 
-  .chip.record {
-    border-color: #f9e2af;
-    background: #322f3d;
+  .set-row.record {
+    border-color: #3d3a4a;
+    background: #232231;
   }
 
-  .chip-w {
-    font-weight: 600;
-  }
-
-  .chip-x {
+  .set-n {
+    width: 16px;
     color: #6c7086;
+    font-size: 11px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .num-reps {
+    width: 46px;
+  }
+
+  .set-tools {
+    display: flex;
+    gap: 2px;
+    margin-left: auto;
+  }
+
+  .tool.tick {
+    color: #6c7086;
+  }
+
+  .tool.tick.on {
+    color: #a6e3a1;
+  }
+
+  .set-hint {
+    color: #6c7086;
+    font-size: 11px;
+    margin: 0 0 2px 40px;
+  }
+
+  .set-hint.next {
+    margin-top: 4px;
   }
 
   .star {
@@ -838,14 +934,54 @@
     margin-left: 4px;
   }
 
-  .edit {
+  /* The queued plan: nothing lands on the day until you tick it in. */
+  .checklist {
+    border-style: dashed;
+  }
+
+  .check-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    background: none;
+    border: 0;
+    border-top: 1px solid #2a2e3f;
+    color: #cdd6f4;
+    font-size: 13px;
+    padding: 9px 4px;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .check-row.on {
+    color: #6c7086;
+    cursor: default;
+  }
+
+  .check-row .box {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    background: #1e1e2e;
+    justify-content: center;
     border: 1px solid #45475a;
-    border-radius: 8px;
-    padding: 3px 6px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: #a6e3a1;
+  }
+
+  .check-row:not(.on) .box {
+    color: #b4befe;
+  }
+
+  .row.active {
+    background: #2a2e3f;
+  }
+
+  .row.active .row-num {
+    color: #a6e3a1;
   }
 
   .num {
@@ -1009,53 +1145,18 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .rest {
+  /* Below 1360px the countdown is this sticky bar; from 1360px the page shows it in the
+     right sidebar instead, and one rest must not appear twice. */
+  .rest-slot {
     position: sticky;
     bottom: 0;
-    background: #1e1e2e;
-    border: 1px solid #363a4f;
-    border-radius: 12px;
-    padding: 8px 10px;
-    margin-top: 10px;
+    z-index: 5;
   }
 
-  .rest-bar {
-    height: 4px;
-    background: #2a2e3f;
-    border-radius: 999px;
-    overflow: hidden;
-    margin-bottom: 6px;
-  }
-
-  .rest-fill {
-    height: 100%;
-    background: #94e2d5;
-    border-radius: 999px;
-  }
-
-  .rest-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-
-  .rest-time {
-    color: #e6e9f5;
-    font-size: 18px;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .rest-label {
-    color: #6c7086;
-    font-size: 11px;
-    margin-left: 6px;
-    font-weight: 400;
-  }
-
-  .rest-tools {
-    display: flex;
-    gap: 4px;
+  @media (min-width: 1360px) {
+    .rest-slot {
+      display: none;
+    }
   }
 
   @media (min-width: 900px) {

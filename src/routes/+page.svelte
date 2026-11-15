@@ -18,6 +18,9 @@
   import QuoteBanner from '$lib/components/QuoteBanner.svelte';
   import GoalsMini from '$lib/components/GoalsMini.svelte';
   import WorkoutView from '$lib/components/WorkoutView.svelte';
+  import RestTimerCard from '$lib/components/RestTimerCard.svelte';
+  import { configureRest, restActive } from '$lib/stores/rest.js';
+  import { beep, buzz } from '$lib/sfx.js';
 
   let showAddDialog = false;
   let editingHabit = null;
@@ -134,6 +137,14 @@
   }
 
   onMount(() => {
+    // Registered here, not in the day view: the rest keeps counting when you leave the
+    // Workout tab, and a hook owned by that view dies with it.
+    configureRest({
+      onExpire: (_state, { sound, vibrate }) => {
+        if (vibrate) buzz();
+        if (sound) beep();
+      },
+    });
     loadData();
     const onSync = () => loadData();
     window.addEventListener('sync:habits', onSync);
@@ -169,6 +180,12 @@
       <p class="rail-title">Focus</p>
       <TimerBanner {habitsStore} />
     </div>
+    {#if $restActive}
+      <div class="rail-block rail-rest">
+        <p class="rail-title">Rest</p>
+        <RestTimerCard variant="rail" />
+      </div>
+    {/if}
     <div class="rail-block rail-week">
       <WeekSummary {habitsStore} />
     </div>
@@ -201,7 +218,9 @@
     {:else if activeTab === 'goals'}
       <GoalsView on:overdue={onGoalsOverdue} on:edit={(e) => openEditGoalDialog(e.detail.goal)} />
     {:else if activeTab === 'workouts'}
-      <WorkoutView />
+      <div class="workout-scroll">
+        <WorkoutView />
+      </div>
     {:else}
       <StatsView on:editnote={(e) => openNoteEditor(e.detail.date)} />
     {/if}
@@ -252,6 +271,12 @@
   .rail-week { order: 3; }
   .rail-goals { display: none; }
 
+  /* The sidebar only exists from 1360px up; below that the rest uses the sticky bar at
+     the bottom of the day view, so rendering both would show one countdown twice. */
+  .rail-rest {
+    display: none;
+  }
+
   .rail-title {
     display: none;
   }
@@ -261,6 +286,19 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+  }
+
+  /* .app-container is height-capped (100dvh, overflow hidden) so every view owns its
+     scroll region - Goals and Stats do. The workout view had none, so History, Records
+     and a busy Day were simply clipped below the fold with nothing to scroll. */
+  .workout-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    /* Clearance for the sticky rest bar, which otherwise sits on the last card once the
+       scroller reaches its end. */
+    padding-bottom: 74px;
   }
 
   .page-head {
@@ -313,6 +351,12 @@
     }
 
     .rail-goals {
+      display: none;
+    }
+
+    /* .rail-block re-declares display for 900px and up, so the hide has to live in the
+       same media query or it loses to source order and the countdown shows twice. */
+    .rail-rest {
       display: none;
     }
 
@@ -467,9 +511,10 @@
     }
 
     .rail-focus { order: 1; }
-    .rail-week { order: 2; }
-    .rail-goals { display: block; order: 3; }
-    .rail-quote { order: 4; margin-top: auto; }
+    .rail-rest { display: block; order: 2; }
+    .rail-week { order: 3; }
+    .rail-goals { display: block; order: 4; }
+    .rail-quote { order: 5; margin-top: auto; }
 
     .rail-title {
       display: block;
