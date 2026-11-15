@@ -62,6 +62,7 @@ www/
 # FitNotes backups + DB snapshots (personal training data, never in the repo)
 data/fitnotes/
 data/*.pre-workout-*
+data/*.db.post-*
 
 # Auth signing secret (lives in /var/lib/pomotasker/data on the server)
 data/auth-secret
