@@ -13,6 +13,7 @@ import {
 	volumeByWeek,
 	breakdown,
 	weekStart,
+	bestRepsForWeight,
 } from "../src/lib/workout-math.js";
 
 // e1rm — Brzycki ≤10 reps, Epley above
@@ -256,5 +257,66 @@ assert.deepEqual(
 	prEvents([{ id: 1, date: "2024-01-01", weight: 0, reps: 0 }]),
 	[],
 );
+
+// bestRepsForWeight — the "what is good at this load" hint, from all-time
+// { weight, reps } buckets in any order
+const history = [
+	{ weight: 20, reps: 10 },
+	{ weight: 25, reps: 6 },
+	{ weight: 30, reps: 3 },
+];
+assert.deepEqual(bestRepsForWeight(history, 25), { weight: 25, reps: 6, exact: true });
+// nothing at 22.5, so the 20 kg × 10 is the read on what 22.5 should feel like
+assert.deepEqual(bestRepsForWeight(history, 22.5), { weight: 20, reps: 10, exact: false });
+// heaviest strictly below, not nearest in absolute terms: 27.5 sits nearer 30
+// but 30 has never been lifted, so 25 × 6 is the only number on offer
+assert.deepEqual(bestRepsForWeight(history, 27.5), { weight: 25, reps: 6, exact: false });
+assert.deepEqual(bestRepsForWeight(history, 100), { weight: 30, reps: 3, exact: false });
+// lighter than everything ever lifted — there is no lighter lift to extrapolate from
+assert.equal(bestRepsForWeight(history, 15), null);
+// a hair over the top bucket is past the tolerance, so it is a new best lift
+// with the old one as its only context
+assert.deepEqual(bestRepsForWeight(history, 30.02), { weight: 30, reps: 3, exact: false });
+// kg↔lb round-trip noise is the same lift, so it counts as exact — and the
+// stored weight is what comes back, not the 1e-10 the caller typed
+assert.deepEqual(bestRepsForWeight(history, 20.0000000001), { weight: 20, reps: 10, exact: true });
+assert.deepEqual(bestRepsForWeight(history, 19.995), { weight: 20, reps: 10, exact: true });
+// just outside the tolerance it is a different (heavier) load, and nothing
+// lighter than 20 has ever been lifted here
+assert.equal(bestRepsForWeight(history, 19.98), null);
+
+// order never matters, and the same weight twice (an export and a manual entry
+// at the same load) answers with the best reps ever done at it
+const shuffled = [
+	{ weight: 30, reps: 3 },
+	{ weight: 20, reps: 8 },
+	{ weight: 25, reps: 6 },
+	{ weight: 20, reps: 12 },
+];
+assert.deepEqual(bestRepsForWeight(shuffled, 20), { weight: 20, reps: 12, exact: true });
+assert.deepEqual(bestRepsForWeight(shuffled, 22), { weight: 20, reps: 12, exact: false });
+assert.deepEqual(bestRepsForWeight(shuffled, 24.9), { weight: 20, reps: 12, exact: false });
+assert.deepEqual(bestRepsForWeight([{ weight: 20, reps: 10 }, { weight: 24, reps: 5 }], 24.9), {
+	weight: 24,
+	reps: 5,
+	exact: false,
+});
+
+// no data in any shape
+assert.equal(bestRepsForWeight([], 20), null);
+assert.equal(bestRepsForWeight(null, 20), null);
+assert.equal(bestRepsForWeight(undefined, 20), null);
+// an empty weight field is what the input is while the user is mid-typing
+for (const bad of [NaN, Infinity, -Infinity, undefined, null, "", "20", {}]) {
+	assert.equal(bestRepsForWeight(history, bad), null, `weight ${JSON.stringify(bad)}`);
+}
+// unloaded rows (weight 0 is what a set saves as before you type) are not
+// buckets, and 20 kg is above 10 rather than below it
+assert.equal(bestRepsForWeight([{ weight: 0, reps: 20 }, { weight: 20, reps: 5 }], 10), null);
+
+const historyBefore = structuredClone(history);
+bestRepsForWeight(history, 22.5);
+bestRepsForWeight(history, 25);
+assert.deepEqual(history, historyBefore);
 
 console.log("workout math OK");

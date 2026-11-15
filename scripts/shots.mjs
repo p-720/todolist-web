@@ -74,7 +74,21 @@ for (const [name, width, height] of views) {
 	await exs.first().locator(".log").click();
 	await page.waitForTimeout(600);
 	await exs.first().locator(".set-row").nth(1).locator(".tool.tick").click();
-	await page.waitForTimeout(400);
+	await page.waitForTimeout(2200); // let the countdown line have something to draw
+
+	// A weight with real history behind it, so the max-reps hint is on screen.
+	await page.getByRole("button", { name: "＋ Exercise" }).click();
+	await page.waitForSelector(".sheet .search", { timeout: 8000 });
+	await page.locator(".sheet .search").fill("Lat Pulldown");
+	await page.locator(".sheet .row").first().click();
+	await page.waitForTimeout(700);
+	const lat = page.locator(".ex").last();
+	await lat.locator(".entry .num").first().fill("20");
+	await lat.locator(".entry .num").nth(1).fill("10");
+	await lat.locator(".log").click();
+	await page.waitForTimeout(500);
+	await page.locator(".rest-slot .mini, .rail-rest .mini").last().click().catch(() => {});
+	await page.waitForTimeout(200);
 
 	await page.screenshot({ path: `${SHOT}-day-${name}.png`, fullPage: false });
 	await page.screenshot({ path: `${SHOT}-rest-${name}.png`, fullPage: false });

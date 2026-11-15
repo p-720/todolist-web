@@ -293,6 +293,12 @@ test.describe("Workout tab", () => {
 			await first.locator(".entry .num").nth(1).fill("10");
 			await first.locator(".log").click();
 
+			// The hint under the row quotes what this lifter has actually done at this
+			// weight across all history - it is the reason to type a weight at all.
+			await expect(first.locator(".set-hint").first()).toHaveText(
+				/^best ever at [\d.]+ kg: \d+ reps$|never logged this heavy - \d+ reps at [\d.]+ kg$/,
+			);
+
 			// The sticky bar is for phones; on a desktop width the same countdown belongs
 			// in the sidebar rail, and exactly one of the two is on screen.
 			await expect(page.locator(".rail-rest")).toBeVisible();

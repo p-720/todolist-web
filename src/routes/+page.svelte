@@ -19,7 +19,7 @@
   import GoalsMini from '$lib/components/GoalsMini.svelte';
   import WorkoutView from '$lib/components/WorkoutView.svelte';
   import RestTimerCard from '$lib/components/RestTimerCard.svelte';
-  import { configureRest, restActive } from '$lib/stores/rest.js';
+  import { configureRest, restActive, restProgress } from '$lib/stores/rest.js';
   import { beep, buzz } from '$lib/sfx.js';
 
   let showAddDialog = false;
@@ -183,7 +183,7 @@
     {#if $restActive}
       <div class="rail-block rail-rest">
         <p class="rail-title">Rest</p>
-        <RestTimerCard variant="rail" />
+        <RestTimerCard variant="rail" progress={$restProgress} />
       </div>
     {/if}
     <div class="rail-block rail-week">

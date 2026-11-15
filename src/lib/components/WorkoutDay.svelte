@@ -2,7 +2,8 @@
   import { onMount, onDestroy } from 'svelte';
   import dayjs from 'dayjs';
   import { base } from '$app/paths';
-  import { restState, configureRest, startRest, stopRest } from '$lib/stores/rest.js';
+  import { restActive, restProgress, configureRest, startRest, stopRest } from '$lib/stores/rest.js';
+  import { bestRepsForWeight } from '$lib/workout-math.js';
   import { clearPlanQueue, planQueue, queuePlan } from '$lib/stores/plan.js';
   import RestTimerCard from '$lib/components/RestTimerCard.svelte';
 
@@ -353,14 +354,14 @@
 
   // Best reps ever done at this load, so "is 9 reps good for 22.5 kg?" is answerable
   // without leaving the screen. null when you have never touched that weight.
-  function bestAt(_ex, _weight) {
-    return null; // TEMP while the day payload lands
+  function bestAt(ex, weight) {
+    return bestRepsForWeight(ex.bestRepsByWeight || [], Number(weight));
   }
 
   function hintFor(ex, weight) {
     const best = bestAt(ex, weight);
     if (!best) return '';
-    return best.exact ? `best ever at ${best.weight} kg: ${best.reps} reps` : `best at ${best.weight} kg (under this): ${best.reps} reps`;
+    return best.exact ? `best ever at ${best.weight} kg: ${best.reps} reps` : `never logged this heavy - ${best.reps} reps at ${best.weight} kg`;
   }
 
   function say(text, tone = 'good') {
@@ -638,7 +639,7 @@
   {/if}
 
   <div class="rest-slot">
-    <RestTimerCard variant="bar" />
+    <RestTimerCard variant="bar" progress={$restProgress} />
   </div>
 {/if}
 

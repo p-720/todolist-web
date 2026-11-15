@@ -189,3 +189,34 @@ export function breakdown(sets, { by = "category", metric = "volume", categories
 		.sort((a, b) => b.value - a.value || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0))
 		.map((r) => ({ key: r.key, label: r.label, value: round2(r.value), share: total ? round4(r.value / total) : 0 }));
 }
+
+// "Most reps I have ever done at this load" for the weight just typed, from the
+// all-time buckets [{ weight, reps }] the day payload carries. Exact wins. The
+// next best answer is the heaviest bucket STRICTLY below it: 10 reps at 20 kg is
+// what tells you 22.5 kg is probably ~8, and the lighter neighbour is the only
+// one that has ever been lifted, so it is the only one with a number attached.
+// Returns the bucket's own weight, not the typed one — the DB value is the record
+// the user is being told about, and it survives kg↔lb round-trip noise.
+export function bestRepsForWeight(weightBuckets, weight) {
+	if (!Number.isFinite(weight)) return null;
+	// Same definition of a real lift as validSet above: unloaded rows (weight 0 is
+	// what a fresh set saves as) would otherwise win the below-fallback by default.
+	const buckets = (weightBuckets ?? []).filter((b) => b && Number.isFinite(b.weight) && b.weight > 0 && Number.isFinite(b.reps));
+	if (!buckets.length) return null;
+
+	// Tolerance, not round2 equality: a bucket stored from a lb→kg→lb conversion
+	// can sit 1e-9 (or a rounding step) off what the user typed for the same lift.
+	const EPS = 0.01;
+	let exact = null;
+	let below = null;
+	for (const b of buckets) {
+		if (Math.abs(b.weight - weight) <= EPS) {
+			if (!exact || b.reps > exact.reps) exact = b;
+			continue;
+		}
+		if (b.weight >= weight) continue;
+		if (!below || b.weight > below.weight || (b.weight === below.weight && b.reps > below.reps)) below = b;
+	}
+	if (exact) return { weight: exact.weight, reps: exact.reps, exact: true };
+	return below ? { weight: below.weight, reps: below.reps, exact: false } : null;
+}
