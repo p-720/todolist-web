@@ -34,6 +34,7 @@
         window.dispatchEvent(new CustomEvent('sync:sessions'));
         window.dispatchEvent(new CustomEvent('sync:notes'));
         window.dispatchEvent(new CustomEvent('sync:goals'));
+        window.dispatchEvent(new CustomEvent('sync:workouts'));
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);

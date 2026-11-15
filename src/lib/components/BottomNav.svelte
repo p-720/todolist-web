@@ -47,6 +47,21 @@
 
   <button
     class="nav-item"
+    class:active={activeTab === 'workouts'}
+    on:click={() => setTab('workouts')}
+  >
+    <svg class="nav-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M6.5 6.5v11"></path>
+      <path d="M17.5 6.5v11"></path>
+      <path d="M3 9v6"></path>
+      <path d="M21 9v6"></path>
+      <path d="M6.5 12h11"></path>
+    </svg>
+    <span class="nav-label">Workout</span>
+  </button>
+
+  <button
+    class="nav-item"
     class:active={activeTab === 'stats'}
     on:click={() => setTab('stats')}
   >

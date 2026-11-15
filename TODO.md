@@ -111,3 +111,181 @@ New goal type `numbered`: a live integer counter moving from a **start** to a **
 5. [x] `GoalsView.svelte`: numbered card (counter row, per-day, progress bar)
 6. [x] `reminders.js`: schema sync + migrate + use shared math in digest/overdue payloads
 7. [x] Tests: `reminders.test.mjs` (unit) + `goals.spec.js` (e2e); verified: reminders unit OK, goals e2e 4/4, habits e2e 4/4, live DB migrated (old rows → type='text')
+
+---
+
+## Feature: Workout tab (FitNotes clone) — plan agreed 2026-11-15
+
+Goal: retire FitNotes. Import the 2024-09-07 → 2026-11-15 history (1,589 sets, 215 days,
+25 exercised / 114 defined, 9 categories, 6 goals, 2 routines / 9 day-sections), then log new
+sets here with PBs, graphs, templates, supersets, a calendar grid, breakdown and a rep-max grid.
+
+### Decisions (grilled)
+
+- **PomoTasker becomes the logger.** FitNotes is retired; a later `.fitnotes` backup can still be
+  merged, additively, keyed on `source_id`. A set deleted in FitNotes stays here (FitNotes deletes
+  routinely: 2,000 historical ids, 1,589 rows left).
+- **Native schema**, not a FitNotes mirror. FitNotes warts deliberately dropped: `_id`,
+  `metric_weight` (always kg anyway), `training_log.unit` (that is a *distance* unit),
+  `is_personal_record_first` (dead legacy column), superset membership by `(date, exercise_id)`
+  join, and "a workout is a date with no row".
+- **One session per date**: `UNIQUE(user_id, date)`. Backdating and editing past sets allowed.
+- **PR semantics = FitNotes rep maxes**, not "top weight". A rep-max table per exercise;
+  no PR column, everything derived on read, so an edit can never leave a stale record.
+  Imported `is_personal_record` flags are decorative ("logged as PR") only.
+- **Every saved set counts.** `is_complete` is a mid-session tick (starts the rest timer),
+  never a filter — matching FitNotes, whose PR/volume SQL ignores it. 445 of the imported sets
+  are unticked and must still count.
+- **e1RM is hybrid**, matching the decompiled app: `reps <= 10 → w / (1.0278 - 0.0278*reps)`
+  (Brzycki), else `w * (1 + reps/30)` (Epley). 649 of the imported sets are above 10 reps, so the
+  second branch is not theoretical.
+- **Volume = weight × reps.** Never sets × reps.
+- **kg only.** Weight is stored in kg; per-exercise display units deferred. Cardio
+  distance/time sets are not supported (0 imported rows); those 10 exercises import as
+  `kind = 'inactive'`. Set kinds supported: `weight_reps`, `reps_only`.
+- **Day is empty by default.** You add exercises like the app. Templates are pulled explicitly
+  via a "copy" action, never auto-inserted. Weekday only orders/highlights template cards
+  (the history proves the Monday/Tuesday mapping is aspirational).
+- **A newly added exercise prefills from its own most recent set** (`4 × 10`), tap to clear.
+  New exercises append to the day's last superset group; membership fixed via "move to group".
+- **Exercise cues are real data**: 15 exercises have notes ("Partials") → show one truncated line
+  on the log row and the picker row, full text on the exercise page.
+- **Archive is the only delete.** Anything with history keeps it (PBs/rep-max grid still owned);
+  hard delete offered only when there are zero sets. Same for templates and groups.
+- **Categories are editable** (add/rename/recolour/reorder); deleting one moves its exercises to
+  "Uncategorised".
+- **Goals**: the 6 imported `type_id 9` rows are **estimated-1RM targets**, kept as such
+  (workout-local table), shown with "at 10 reps that means N kg" to be actionable. NOT folded into
+  the habit `goals` table — different notification semantics.
+- **Settings** live in the existing `settings(user_id, key, value)` KV, namespaced
+  `workout_*`, seeded on import from the FitNotes row (rest 180s auto-start vibrate sound 0.5,
+  increment 1 kg, Monday week start, PRs on, mark-complete on).
+- **Graph chrome is fixed**: points drawn, no trend line, padded auto floor, periods
+  1m/3m/6m/1y/all. No settings UI (the backup shows they were never touched).
+- **No new npm deps.** Graphs are hand-drawn SVG (repo precedent: the `TimerBanner` ring; the
+  only other "charts" are CSS-height bars and a `<table>` heatmap). DEPLOY.md constrains the
+  runtime to node 18 / no ICU / armv7, so nothing fancy.
+- **Out of scope**: body tracker, plate calculator, bodyweight, workout start/end times, workout
+  comments, push on PR, today-board integration, exercises-compare graph, favourite graphs.
+- **Offline**: online-only saves in v1; a failed save must fail loudly, not silently.
+- **Realtime**: client-side `send({type:'workouts:update'})` only. `ws-server.js` rebroadcasts any
+  type verbatim, so no server change. Consequence accepted (same one goals already live with): a set
+  logged by the Android app does not appear in an open browser tab until that tab refocuses.
+
+### Schema (added to `initSchema`, `id`/`user_id`/`order_index`/`archived_at` per house style)
+
+```sql
+exercise_categories(id, user_id, name, color, order_index, archived_at, source_id, UNIQUE(user_id,name))
+exercises(id, user_id, name, category_id, kind TEXT 'weight_reps'|'reps_only'|'inactive',
+          notes, weight_increment REAL, default_rest_seconds, is_favourite, order_index,
+          archived_at, source_id, UNIQUE(user_id,name))
+routines(id, user_id, name, order_index, archived_at, source_id, UNIQUE(user_id,name))
+session_templates(id, user_id, routine_id, name, weekday /*1=Mon..7=Sun, NULL=any*/,
+                  order_index, archived_at, source_id)
+template_groups(id, template_id, name, color, order_index, source_id)
+template_exercises(id, template_group_id, exercise_id, order_index)
+workout_sessions(id, user_id, date, created_at, UNIQUE(user_id,date))
+session_groups(id, session_id, name, color, order_index)
+session_exercises(id, session_id, group_id, exercise_id, order_index)
+workout_sets(id, session_exercise_id, user_id, exercise_id, date, weight_kg REAL, reps,
+             is_complete, order_index, logged_at, source_id)
+exercise_targets(id, user_id, exercise_id, target_e1rm_kg, achieved_at, order_index,
+                 source_id, UNIQUE(user_id,exercise_id))
+-- indexes
+idx_exercises_category(user_id, category_id)
+idx_workout_sets_user_exercise_date(user_id, exercise_id, date)
+idx_workout_sets_user_date(user_id, date)
+idx_session_exercises_session(session_id)
+-- re-import dedupe: unique but NULL-tolerant (native rows have source_id NULL)
+CREATE UNIQUE INDEX ... ON workout_sets(user_id, source_id) WHERE source_id IS NOT NULL
+```
+
+`workout_sets` carries `user_id`/`exercise_id`/`date` denormalised on purpose: PB and calendar
+queries must not join through `session_exercises` (that join is where the `sessions` table's
+`OWNED_HABIT` fragment already caused a param-count bug).
+
+### Math — `src/lib/workout-math.js` (pure, no DB, no DOM)
+
+- `e1rm(weight, reps)` → hybrid formula, 0 when weight or reps ≤ 0.
+- `repMaxTable(sets)` → for each rep count r observed: `repMax(r) = max weight among sets with
+  reps >= r`, which is exactly why one heavy set at 5 reps becomes the 4RM *and* the 5RM.
+  Also returns `superseded` (faded cells) and, for r ≤ maxObserved, the estimated projection
+  `est(r) = bestE1rm * (1.0278 - 0.0278*r)` for r ≤ 10, else `bestE1rm / (1 + r/30)`.
+- `prEvents(sets)` → the set that first raised the table for its own rep count: earliest by
+  `(date, id)`, weight (2dp) equal to `repMax(its reps)` AND strictly above every set at higher
+  rep counts. Ties resolve earliest-date-then-lowest-id, as FitNotes does.
+- `volume(weight, reps)`, `volumeByWeek(sets)` (Monday first, `(getDay()+6)%7`),
+  `breakdown(sets, by='category'|'exercise', metric='volume'|'sets'|'reps')`.
+- Rounding: compare weights at 2dp (`x.toFixed(2)`), because float noise in `metric_weight`
+  is why FitNotes wraps its SQL in `ROUND(..., 2/4)`.
+
+### Import — `scripts/import-fitnotes.mjs`
+
+`node scripts/import-fitnotes.mjs [path.fitnotes] [--to db] [--user p720] [--dry-run]`
+- Reads the SQLite backup read-only via `better-sqlite3`.
+- Idempotent: matches on `source_id`, `INSERT OR IGNORE`, never deletes, never rescales.
+- Maps: `Category` → categories (signed ARGB → `#rrggbb`); `exercise` → exercises (type 0 →
+  `weight_reps`, 7 → `reps_only`, others → `inactive`; keeps notes and `weight_increment`);
+  `Routine`/`RoutineSection` → routines/templates (weekday parsed from a leading
+  "Monday|Tuesday|…/Everyday" in the section name, NULL otherwise); `WorkoutGroup` rows with
+  `date = ''` → `template_groups` + `template_exercises`; rows with a real date → the day's
+  `session_groups`/`session_exercises`; `training_log` → `workout_sets` (kg straight through,
+  `is_complete` kept, `logged_at` = its date); `Goal` `type_id 9` → `exercise_targets.target_e1rm_kg`
+  (other goal types: reported and skipped — the backup has only type 9).
+- Seeds `workout_*` settings from the FitNotes `settings` row.
+- Prints a checksum report and fails loudly if counts move on a second run:
+  `1589 sets · 215 days · 25 exercised · 114 defined · 9 categories · 6 targets · 2 routines ·
+  9 templates · 7 template groups`.
+
+### API (all `requireUser`, JSON in camelCase / rows out snake_case, `?type=` discriminators)
+
+- `GET/POST /api/workout/day?date=` — today's session tree (groups → exercises → sets), creates
+  the session row on first mutation. `PATCH/DELETE /api/workout/day/[id]`.
+- `POST /api/workout/sets` `{exerciseId, date, weight, reps}` → `{id, isRepMax, prLabel}`;
+  `PATCH /api/workout/sets/[id]` (value edit, `{action:"complete"}` tick);
+  `DELETE /api/workout/sets/[id]?move=up|down`.
+- `GET/POST /api/workout/exercises`, `PATCH/DELETE /[id]` (archive; `?picker=1` returns the
+  picker shape: search, category chips, last-used order, `lastWeight/lastReps/lastDate`).
+- `GET/POST /api/workout/categories`, `PATCH/DELETE /[id]`, `PATCH` reorder.
+- `GET/POST /api/workout/templates`, `POST /api/workout/templates/[id]/copy` → inserts into a day.
+- `GET /api/workout/stats?type=history|pb|repmax|progress|breakdown|calendar|exercise` with
+  `&range=1m|3m|6m|1y|all&categoryId=&exerciseId=`.
+- `GET/POST /api/workout/targets`, `DELETE /[id]`.
+
+### UI — `WorkoutView.svelte` + friends, 4th bottom tab (client state, self-contained)
+
+Sections, in order: Today card (empty day; FAB = "Add exercise") → template cards with copy
+button + weekday marker → month strip + history list → analysis → rep-max grid → PB list →
+settings block. Exercise drill-down replaces the list in-tab (no new route). Style follows the
+house recipe literally: mobile rules then one trailing `@media (min-width: 900px)` block,
+hardcoded hex (do not "improve" with `var(--…)` — 9 of 10 components hardcode), cards
+`#232636` / border `#363a4f` / radius 12 → 18, section titles 11px/600/0.12em/uppercase
+`#6c7086`, inline stroke SVG icons, no new dialog pattern (overlay + bottom sheet, desktop
+centred modal).
+
+Design bar (from `$design-taste-frontend`, applied as a *quality* bar inside the existing
+Catppuccin system — not its palette-deal/hero/landing-page machinery, which would fight the app):
+one section per screen, equal left/right edges on the tab's grid, one card style, one radius
+scale, tap targets ≥44px, hover/press feedback on every control, no filler copy, no generic
+"AI dashboard" chrome, contrast read in a real browser at 390 / 900 / 1440.
+
+### Milestones (branch `workout-tab`, one commit per step, each shippable)
+
+- **M1** schema + import + history + PBs + exercise pages + graph + rep-max table
+- **M2** templates, log-a-set, supersets, rest timer, exercise/category CRUD
+- **M3** calendar month grid, breakdown donut, rep-max grid screen, progress graphs
+
+### Implementation order (M1)
+
+- [ ] 1. `src/lib/server/workout-ddl.js` (shared DDL, imported by `db.ts` AND the import script —
+      no mirror, so no drift) + `db.ts` tables, `migrateWorkouts(db)`, workout query layer
+- [ ] 2. `src/lib/workout-math.js` — e1RM, rep-max table, PR events, volume/breakdown/week math
+- [ ] 3. `tests/workout-math.test.mjs` — unit tests on the math (exact numbers, no browser)
+- [ ] 4. `scripts/import-fitnotes.mjs` — idempotent importer + checksum report
+- [ ] 5. run import against local `data/pomotasker.db`, verify checksums (db backed up first)
+- [ ] 6. `src/routes/api/workout/**` — day, sets, exercises, stats (pb/exercise/history)
+- [ ] 7. `BottomNav.svelte` + `SideNav.svelte` — "Workout" tab
+- [ ] 8. `src/lib/components/WorkoutView.svelte` — history + PB list + exercise drill-down + SVG line graph
+- [ ] 9. `src/lib/stores/sync.js` + `+layout.svelte` — `workouts:update` → `sync:workouts`
+- [ ] 10. `tests/workouts.spec.js` — login, PB numbers, graph renders, add a set, PR state
+- [ ] 11. build + browser check at 390 / 900 / 1440

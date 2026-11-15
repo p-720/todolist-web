@@ -1,0 +1,260 @@
+// Workout PR/volume math checks: run with `node tests/workout-math.test.mjs`
+// The FITNOTES_DIST fixture is the verified max-weight-per-rep-count row of
+// the user's real export (25 rep counts, top estimated 1RM 22.5 = Leg Press
+// 20 kg × 5); it is inlined so the test needs no attachment and no DB.
+import assert from "node:assert/strict";
+import {
+	e1rm,
+	repWeightForE1rm,
+	repMaxTable,
+	prEvents,
+	volume,
+	totalVolume,
+	volumeByWeek,
+	breakdown,
+	weekStart,
+} from "../src/lib/workout-math.js";
+
+// e1rm — Brzycki ≤10 reps, Epley above
+assert.equal(e1rm(50, 5), 56.26);
+assert.equal(e1rm(20, 15), 30);
+// spec sheet said 12.98 here; the Brzycki branch (10 reps is still ≤10) is
+// 10 / 0.7498 = 13.34 — asserted against the formula, not the typo
+assert.equal(e1rm(10, 10), 13.34);
+assert.equal(e1rm(20, 12), 28);
+assert.equal(e1rm(1, 1), 1);
+assert.equal(e1rm(0, 10), 0);
+assert.equal(e1rm(10, 0), 0);
+assert.equal(e1rm(-5, 5), 0);
+assert.equal(e1rm(10, -1), 0);
+assert.equal(e1rm(10, 0), 0);
+// verified against the user's FitNotes export: its single best estimated 1RM
+assert.equal(e1rm(20, 5), 22.5); // Leg Press, 2024-09-13
+assert.equal(e1rm(16, 12), 22.4); // Dumbbell Squat
+assert.equal(e1rm(11, 26), 20.53); // Seated Cable Row
+
+// repWeightForE1rm — the two grid formulas inverted
+assert.equal(repWeightForE1rm(22.5, 5), 20);
+assert.equal(repWeightForE1rm(22.5, 15), 15);
+assert.equal(repWeightForE1rm(22.5, 26), 12.05);
+assert.equal(repWeightForE1rm(22.5, 10), 16.87);
+assert.equal(repWeightForE1rm(56.26, 5), 50);
+assert.equal(repWeightForE1rm(0, 5), 0);
+assert.equal(repWeightForE1rm(10, 0), 0);
+
+// volume = weight × reps, never sets × reps
+assert.equal(volume(20, 12), 240);
+assert.equal(volume(2.5, 3), 7.5);
+assert.equal(volume(0, 10), 0);
+assert.equal(totalVolume([{ weight: 10, reps: 5 }, { weight: 20, reps: 3 }]), 110);
+assert.equal(totalVolume([]), 0);
+
+// weekStart — Monday-relative, UTC-parsed
+assert.equal(weekStart("2025-12-22"), "2025-12-22"); // Monday
+assert.equal(weekStart("2025-12-28"), "2025-12-22"); // Sunday in that week
+assert.equal(weekStart("2026-01-01"), "2025-12-29"); // Thu → prior Mon, year boundary
+assert.equal(weekStart("2024-12-31"), "2024-12-30"); // Tue before New Year 2025
+assert.equal(weekStart(weekStart("2026-01-04")), weekStart("2026-01-04"));
+assert.equal(weekStart("2025-12-29"), "2025-12-29"); // Monday
+
+// volumeByWeek over two weeks
+const weekSets = [
+	{ id: 1, exerciseId: 1, exerciseName: "Squat", date: "2025-12-22", weight: 10, reps: 5, categoryId: 1, categoryName: "Lower" },
+	{ id: 2, exerciseId: 2, exerciseName: "Bench", date: "2025-12-28", weight: 20, reps: 3, categoryId: 2, categoryName: "Upper" },
+	{ id: 3, exerciseId: 1, exerciseName: "Squat", date: "2026-01-01", weight: 10, reps: 2, categoryId: 1, categoryName: "Lower" },
+	{ id: 4, exerciseId: 2, exerciseName: "Bench", date: "2026-01-04", weight: 5, reps: 4, categoryId: 2, categoryName: "Upper" },
+];
+assert.deepEqual(volumeByWeek(weekSets), [
+	{ weekStart: "2025-12-22", volume: 110, sets: 2, reps: 8, days: 2 },
+	{ weekStart: "2025-12-29", volume: 40, sets: 2, reps: 6, days: 2 },
+]);
+// nowDateIso is accepted but changes nothing
+assert.deepEqual(volumeByWeek(weekSets, "2026-01-10"), volumeByWeek(weekSets));
+assert.deepEqual(volumeByWeek([]), []);
+
+// breakdown — category labels via the categories map, fallbacks, all metrics
+const bdSets = [
+	{ id: 1, exerciseId: 10, exerciseName: "Squat", date: "2024-01-01", weight: 100, reps: 5, categoryId: 1, categoryName: "Lower" },
+	{ id: 2, exerciseId: 11, exerciseName: "Bench", date: "2024-01-02", weight: 60, reps: 8, categoryId: 2, categoryName: "Upper" },
+	{ id: 3, exerciseId: 12, exerciseName: "Mystery", date: "2024-01-03", weight: 20, reps: 10, categoryId: null, categoryName: null },
+];
+const byCat = breakdown(bdSets, { categories: { 1: { name: "Legs" } } });
+assert.deepEqual(byCat, [
+	{ key: "1", label: "Legs", value: 500, share: 0.4237 },
+	{ key: "2", label: "Upper", value: 480, share: 0.4068 },
+	{ key: "0", label: "Uncategorised", value: 200, share: 0.1695 },
+]);
+assert.ok(Math.abs(byCat.reduce((a, r) => a + r.share, 0) - 1) < 1e-9);
+// without the map, categoryName is the label
+assert.deepEqual(
+	breakdown(bdSets).map((r) => r.label),
+	["Lower", "Upper", "Uncategorised"],
+);
+const byEx = breakdown(bdSets, { by: "exercise" });
+assert.deepEqual(byEx.map((r) => [r.key, r.label, r.value]), [
+	["10", "Squat", 500],
+	["11", "Bench", 480],
+	["12", "Mystery", 200],
+]);
+assert.ok(Math.abs(byEx.reduce((a, r) => a + r.share, 0) - 1) < 1e-9);
+assert.deepEqual(
+	breakdown(bdSets, { by: "exercise", metric: "reps" }).map((r) => [r.label, r.value]),
+	[["Mystery", 10], ["Bench", 8], ["Squat", 5]],
+);
+const byCatSets = breakdown(bdSets, { metric: "sets" });
+assert.deepEqual(byCatSets.map((r) => r.value), [1, 1, 1]);
+assert.ok(Math.abs(byCatSets.reduce((a, r) => a + r.share, 0) - 1) < 0.01);
+assert.deepEqual(breakdown([]), []);
+
+// repMaxTable — the reps >= r projection (the subtle rule)
+const projection = [
+	{ id: 1, exerciseId: 1, exerciseName: "Press", date: "2024-01-01", weight: 40, reps: 4, categoryId: 1, categoryName: "Upper" },
+	{ id: 2, exerciseId: 1, exerciseName: "Press", date: "2025-01-01", weight: 50, reps: 5, categoryId: 1, categoryName: "Upper" },
+];
+const table = repMaxTable(projection);
+assert.equal(table.rows.length, 2);
+assert.deepEqual(
+	table.rows.map((r) => [r.reps, r.weight, r.setId, r.superseded, r.estimated]),
+	[
+		[4, 50, 2, true, false], // 4RM is the 5-rep set's 50 kg, not the old 40
+		[5, 50, 2, false, false],
+	],
+);
+assert.equal(table.rows[0].date, "2025-01-01");
+assert.equal(table.maxReps, 5);
+assert.equal(table.bestE1rm, 56.26);
+
+// invalid sets never participate; ties go to earlier date then lower id
+const tieTable = repMaxTable([
+	{ id: 2, date: "2024-02-01", weight: 30, reps: 6 },
+	{ id: 3, date: "2024-01-01", weight: 30, reps: 6 },
+	{ id: 4, date: "2024-01-01", weight: 0, reps: 6 },
+	{ id: 5, date: "2024-01-01", weight: 50, reps: 0 },
+]);
+assert.deepEqual(tieTable.rows.map((r) => [r.reps, r.weight, r.setId]), [[6, 30, 3]]);
+assert.equal(tieTable.maxReps, 6);
+
+// float noise must not flip records: 20.0000000001 and 20 are the same lift
+const noiseTable = repMaxTable([
+	{ id: 1, date: "2024-01-01", weight: 20.0000000001, reps: 12 },
+	{ id: 2, date: "2024-01-02", weight: 20, reps: 5 },
+]);
+assert.deepEqual(
+	noiseTable.rows.map((r) => [r.reps, r.weight, r.setId]),
+	[[5, 20, 1], [12, 20, 1]],
+);
+
+// estimated mode projects everything from the single best e1RM
+const estimated = repMaxTable([{ id: 1, date: "2024-01-01", weight: 50, reps: 5 }], { estimated: true });
+assert.deepEqual(estimated.rows.map((r) => [r.reps, r.weight, r.estimated, r.superseded]), [[5, 50, true, false]]);
+assert.equal(estimated.bestE1rm, 56.26);
+
+// the user's real rep-count distribution (max kg per rep count) as a fixture
+const FITNOTES_DIST = [
+	[2, 5], [3, 11], [4, 11], [5, 20], [6, 12], [7, 11], [8, 16], [9, 11], [10, 11],
+	[11, 11], [12, 16], [13, 11], [14, 8], [15, 10], [16, 12], [17, 11], [18, 11],
+	[19, 3], [20, 11], [21, 8], [22, 11], [23, 11], [24, 8], [25, 8], [26, 11],
+];
+const fixture = FITNOTES_DIST.map(([reps, weight], i) => ({
+	id: i + 1,
+	exerciseId: 1,
+	exerciseName: "Fixture",
+	date: "2024-01-01",
+	weight,
+	reps,
+	categoryId: 1,
+	categoryName: "Fixture",
+}));
+const fx = repMaxTable(fixture);
+assert.equal(fx.rows.length, 25);
+assert.equal(fx.maxReps, 26);
+assert.equal(fx.bestE1rm, 22.5); // the export's true max estimated 1RM
+assert.equal(totalVolume(fixture), 3586);
+const fxRow = (reps) => fx.rows.find((r) => r.reps === reps);
+assert.deepEqual([fxRow(2).weight, fxRow(2).setId, fxRow(2).superseded], [20, 4, true]);
+assert.deepEqual([fxRow(5).weight, fxRow(5).setId, fxRow(5).superseded], [20, 4, false]);
+// reps 6/7/8 all project onto 16 kg, which was first lifted at 8 reps
+assert.deepEqual([fxRow(6).weight, fxRow(6).setId], [16, 7]);
+assert.equal(fxRow(8).superseded, true); // a 16 kg × 12 exists higher up
+assert.deepEqual([fxRow(12).weight, fxRow(12).setId, fxRow(12).superseded], [16, 11, false]);
+assert.deepEqual([fxRow(26).weight, fxRow(26).setId, fxRow(26).superseded], [11, 25, false]);
+const fxEst = repMaxTable(fixture, { estimated: true });
+assert.deepEqual(
+	fxEst.rows.filter((r) => [5, 10, 26].includes(r.reps)).map((r) => [r.reps, r.weight, r.estimated, r.superseded]),
+	[[5, 20, true, false], [10, 16.87, true, false], [26, 12.05, true, false]],
+);
+
+// inputs must never be mutated
+const before = structuredClone(fixture);
+repMaxTable(fixture);
+prEvents(fixture);
+volumeByWeek(fixture);
+breakdown(fixture);
+assert.deepEqual(fixture, before);
+
+assert.deepEqual(repMaxTable([]), { rows: [], bestE1rm: 0, maxReps: 0 });
+
+// prEvents — worked example: only the 50 × 5 set is an event
+assert.deepEqual(prEvents(projection), [
+	{ date: "2025-01-01", exerciseId: 1, exerciseName: "Press", weight: 50, reps: 5, e1rm: 56.26, setId: 2 },
+]);
+
+// same weight at the same rep count: only the first date holds the record
+const dupes = prEvents([
+	{ id: 1, exerciseId: 1, exerciseName: "Row", date: "2024-01-01", weight: 30, reps: 5 },
+	{ id: 2, exerciseId: 1, exerciseName: "Row", date: "2025-01-01", weight: 30, reps: 5 },
+]);
+assert.deepEqual(dupes.map((e) => e.setId), [1]);
+
+// a heavier lift at FEWER reps does not erase the lighter high-rep PR
+const fewerReps = prEvents([
+	{ id: 1, exerciseId: 1, exerciseName: "Press", date: "2024-01-01", weight: 50, reps: 8 },
+	{ id: 2, exerciseId: 1, exerciseName: "Press", date: "2025-01-01", weight: 60, reps: 5 },
+]);
+assert.deepEqual(fewerReps.map((e) => e.setId), [2, 1]); // newest first
+assert.equal(fewerReps.find((e) => e.setId === 1).reps, 8);
+
+// but tying the higher-rep max is NOT a record
+const tieHigher = prEvents([
+	{ id: 1, exerciseId: 1, exerciseName: "Press", date: "2024-01-01", weight: 50, reps: 5 },
+	{ id: 2, exerciseId: 1, exerciseName: "Press", date: "2024-02-01", weight: 50, reps: 8 },
+]);
+assert.deepEqual(tieHigher.map((e) => e.setId), [2]);
+
+// 2dp equality: the float-noise set is the same lift, so the 5-rep one ties
+// the 12-rep max and is not a record
+assert.deepEqual(
+	prEvents([
+		{ id: 1, date: "2024-01-01", weight: 20.0000000001, reps: 12 },
+		{ id: 2, date: "2024-01-02", weight: 20, reps: 5 },
+	]),
+	[{ date: "2024-01-01", exerciseId: undefined, exerciseName: undefined, weight: 20, reps: 12, e1rm: 28, setId: 1 }],
+);
+
+// repCap: above the cap the 30 kg × 12 swallows the 25 kg × 5; with a cap the
+// high-rep set is dropped entirely and the moderate one records
+const capSets = [
+	{ id: 1, exerciseId: 1, exerciseName: "Curl", date: "2024-01-01", weight: 30, reps: 12 },
+	{ id: 2, exerciseId: 1, exerciseName: "Curl", date: "2025-01-01", weight: 25, reps: 5 },
+];
+assert.deepEqual(prEvents(capSets).map((e) => e.setId), [1]);
+assert.deepEqual(prEvents(capSets, { repCap: 10 }).map((e) => e.setId), [2]);
+
+// on the real distribution: capped at 10 reps, reps 12/16/26 disappear and
+// the 11 kg × 10 becomes a record instead of being eaten by 16 kg × 12
+assert.deepEqual(prEvents(fixture).map((e) => e.setId), [25, 15, 11, 4]);
+assert.deepEqual(prEvents(fixture, { repCap: 10 }).map((e) => e.setId), [9, 7, 4]);
+
+// events carry the e1RM of the set itself
+assert.deepEqual(
+	prEvents([{ id: 1, exerciseId: 7, exerciseName: "Leg Press", date: "2024-09-13", weight: 20, reps: 5 }]),
+	[{ date: "2024-09-13", exerciseId: 7, exerciseName: "Leg Press", weight: 20, reps: 5, e1rm: 22.5, setId: 1 }],
+);
+
+assert.deepEqual(prEvents([]), []);
+assert.deepEqual(
+	prEvents([{ id: 1, date: "2024-01-01", weight: 0, reps: 0 }]),
+	[],
+);
+
+console.log("workout math OK");

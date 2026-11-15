@@ -47,6 +47,17 @@
       {/if}
     </button>
 
+    <button class="side-link" class:active={activeTab === 'workouts'} on:click={() => activeTab = 'workouts'}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M6.5 6.5v11"></path>
+        <path d="M17.5 6.5v11"></path>
+        <path d="M3 9v6"></path>
+        <path d="M21 9v6"></path>
+        <path d="M6.5 12h11"></path>
+      </svg>
+      <span>Workout</span>
+    </button>
+
     <button class="side-link" class:active={activeTab === 'stats'} on:click={() => activeTab = 'stats'}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M18 20V10"></path>

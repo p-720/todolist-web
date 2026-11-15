@@ -1,6 +1,11 @@
 import Database from "better-sqlite3";
 import { existsSync, mkdirSync, readFileSync } from "fs";
 import path from "path";
+import {
+	WORKOUT_INDEXES,
+	WORKOUT_SOURCE_INDEXES,
+	WORKOUT_TABLES,
+} from "./workout-ddl.js";
 
 const dbPath = path.join(process.cwd(), "data", "pomotasker.db");
 let db;
@@ -26,6 +31,7 @@ export function getDb() {
 		migrateGoalType(db);
 		migrateAuth(db);
 		migrateCalendarAuth(db);
+		migrateWorkouts(db);
 	}
 	return db;
 }
@@ -439,6 +445,26 @@ function migrateGroups(db) {
 	if (!hasGroupId) {
 		db.exec("ALTER TABLE habits ADD COLUMN group_id INTEGER");
 	}
+}
+
+// --- Workouts (idempotent, runs every boot) ---------------------------------
+// Deliberately not marker-gated: prod DBs are already at schema v2, so a
+// v2-gated step would never run there. Same reasoning as migrateCalendarAuth.
+function migrateWorkouts(db_) {
+	db_.exec(WORKOUT_TABLES);
+	// session_exercises shipped for a few minutes without user_id; the re-import
+	// dedupe index needs it, so backfill through the owning session.
+	if (!hasCol("session_exercises", "user_id")) {
+		db_.exec("ALTER TABLE session_exercises ADD COLUMN user_id INTEGER");
+		db_
+			.prepare(
+				"UPDATE session_exercises SET user_id = (SELECT user_id FROM workout_sessions WHERE workout_sessions.id = session_exercises.session_id)",
+			)
+			.run();
+		db_.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_session_exercises_source ON session_exercises(user_id, source_id) WHERE source_id IS NOT NULL").run();
+	}
+	db_.exec(WORKOUT_INDEXES);
+	db_.exec(WORKOUT_SOURCE_INDEXES);
 }
 
 // --- Groups ---

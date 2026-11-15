@@ -17,6 +17,7 @@
   import NoteEditor from '$lib/components/NoteEditor.svelte';
   import QuoteBanner from '$lib/components/QuoteBanner.svelte';
   import GoalsMini from '$lib/components/GoalsMini.svelte';
+  import WorkoutView from '$lib/components/WorkoutView.svelte';
 
   let showAddDialog = false;
   let editingHabit = null;
@@ -28,7 +29,7 @@
   let editingGoal = null;
   let goalsBadge = 0;
 
-  $: pageTitle = activeTab === 'goals' ? 'Goals' : activeTab === 'stats' ? 'Statistics' : 'Today';
+  $: pageTitle = activeTab === 'goals' ? 'Goals' : activeTab === 'stats' ? 'Statistics' : activeTab === 'workouts' ? 'Workout' : 'Today';
   $: todayLabel = dayjs().format('dddd, D MMMM');
 
   function getWeekRange() {
@@ -185,7 +186,7 @@
         <p class="page-eyebrow">{todayLabel}</p>
         <h1>{pageTitle}</h1>
       </div>
-      {#if activeTab !== 'stats'}
+      {#if activeTab !== 'stats' && activeTab !== 'workouts'}
         <button class="page-action" on:click={openAdd}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
             <path d="M12 5v14M5 12h14"></path>
@@ -199,6 +200,8 @@
       <HabitList {groupsStore} onEdit={openEditDialog} onArchive={archiveHabit} onUnarchive={unarchiveHabit} onPermanentDelete={permanentlyDeleteHabit} onOpenNote={() => openNoteEditor()} />
     {:else if activeTab === 'goals'}
       <GoalsView on:overdue={onGoalsOverdue} on:edit={(e) => openEditGoalDialog(e.detail.goal)} />
+    {:else if activeTab === 'workouts'}
+      <WorkoutView />
     {:else}
       <StatsView on:editnote={(e) => openNoteEditor(e.detail.date)} />
     {/if}
