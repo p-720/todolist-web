@@ -46,6 +46,41 @@ async function signIn(page, request) {
 
 const api = (path) => `${BASE_URL}/api/workout/${path}`;
 
+// The Workout tab is in the side nav on wide viewports and the bottom bar on narrow
+// ones; whichever is visible is the one to click.
+async function openWorkout(page) {
+	await page.goto(BASE_URL);
+	const nav = page.getByText("Workout", { exact: true });
+	for (let i = 0; i < (await nav.count()); i++) {
+		if (await nav.nth(i).isVisible()) {
+			await nav.nth(i).click();
+			break;
+		}
+	}
+}
+
+// Wipes a date the spec built in the UI, so the imported history stays the only data.
+async function wipeDay(date) {
+	const db = new Database(DB_PATH);
+	const user = db.prepare("SELECT id FROM users WHERE username = ?").get(TEST_USER);
+	const session = db.prepare("SELECT id FROM workout_sessions WHERE user_id = ? AND date = ?").get(user.id, date);
+	if (session) {
+		db.prepare("DELETE FROM workout_sets WHERE session_exercise_id IN (SELECT id FROM session_exercises WHERE session_id = ?)").run(session.id);
+		db.prepare("DELETE FROM session_exercises WHERE session_id = ?").run(session.id);
+		db.prepare("DELETE FROM session_groups WHERE session_id = ?").run(session.id);
+		db.prepare("DELETE FROM workout_sessions WHERE id = ?").run(session.id);
+	}
+	db.close();
+}
+
+// Local calendar date offset by days: the app treats dates as calendar days, so a UTC
+// format here would drift a day for anyone east of Greenwich.
+function localDate(days) {
+	const d = new Date();
+	d.setDate(d.getDate() + days);
+	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 test.describe("Workout tab", () => {
 	test.beforeEach(async ({ page, request }) => {
 		await signIn(page, request);
@@ -55,18 +90,13 @@ test.describe("Workout tab", () => {
 		const summary = await (await request.get(api("stats?type=summary"), { headers: { Authorization: `Bearer ${await mintToken()}` } })).json();
 		expect(summary.sets).toBeGreaterThan(0);
 
-		await page.goto(BASE_URL);
-		const nav = page.getByText("Workout", { exact: true });
-		for (let i = 0; i < (await nav.count()); i++) {
-			if (await nav.nth(i).isVisible()) {
-				await nav.nth(i).click();
-				break;
-			}
-		}
+		await openWorkout(page);
+		// Day is the landing view now (it is what you open the app to log), so the
+		// totals card needs the History tab.
+		await page.getByRole("button", { name: "History" }).click();
 
 		await expect(page.getByText(String(summary.sets), { exact: true })).toBeVisible();
 		await expect(page.getByText(String(summary.days), { exact: true })).toBeVisible();
-		await expect(page.getByRole("button", { name: "History" })).toBeVisible();
 
 		const firstDay = summary.first_date;
 		await expect(page.locator(".day-row").first()).toContainText(/sets?/);
@@ -78,15 +108,7 @@ test.describe("Workout tab", () => {
 	});
 
 	test("records list derived PRs, exercise detail renders graph + rep maxes", async ({ page }) => {
-		await page.goto(BASE_URL);
-		const nav = page.getByText("Workout", { exact: true });
-		for (let i = 0; i < (await nav.count()); i++) {
-			if (await nav.nth(i).isVisible()) {
-				await nav.nth(i).click();
-				break;
-			}
-		}
-
+		await openWorkout(page);
 		await page.getByRole("button", { name: "Records" }).click();
 		await expect(page.getByText("Recent records")).toBeVisible();
 		await expect(page.locator(".pr-list li").first()).toContainText(/RM/);
@@ -127,14 +149,7 @@ test.describe("Workout tab", () => {
 			expect(detail.prs.length).toBe(2);
 			expect(detail.repMax.bestE1rm).toBeGreaterThan(0);
 
-			await page.goto(BASE_URL);
-			const nav = page.getByText("Workout", { exact: true });
-			for (let i = 0; i < (await nav.count()); i++) {
-				if (await nav.nth(i).isVisible()) {
-					await nav.nth(i).click();
-					break;
-				}
-			}
+			await openWorkout(page);
 			await page.getByRole("button", { name: "Exercises" }).click();
 			await expect(page.getByText(SCRATCH_EXERCISE)).toBeVisible();
 		} finally {
@@ -148,6 +163,66 @@ test.describe("Workout tab", () => {
 			db.prepare("DELETE FROM exercise_targets WHERE exercise_id = ?").run(created.id);
 			db.prepare("DELETE FROM exercises WHERE id = ?").run(created.id);
 			db.close();
+		}
+	});
+
+	test("day view logs a set, prefills, and stamps a plan onto an empty day", async ({ page }) => {
+		// A date ahead of everything in the history, so the day starts empty and the
+		// prefill still has something to reach back to.
+		const scratch = localDate(1);
+		// Wipe up front too, not just in `finally`: a probe or an interrupted run that
+		// leaves the scratch date logged otherwise makes the "day starts empty" assertion
+		// fail for reasons that have nothing to do with the app.
+		await wipeDay(scratch);
+		try {
+			await openWorkout(page);
+			await expect(page.locator(".day-head .date")).toBeVisible();
+			// On today, so no "today" jump chip; what is logged today varies by the day the
+			// user last trained, so nothing here asserts on today's contents.
+			await expect(page.locator(".back-to-today")).toHaveCount(0);
+
+			await page.locator(".day-head .arrow").nth(1).click();
+			await expect(page.locator(".back-to-today")).toBeVisible();
+			await expect(page.locator(".ex")).toHaveCount(0);
+
+			// `exact` because "Save as plan" also contains "Plan".
+			await page.getByRole("button", { name: "Plan", exact: true }).click();
+			await expect(page.locator(".sheet .row").first()).toBeVisible();
+			await page.locator(".sheet .row").first().click();
+
+			const first = page.locator(".ex").first();
+			await expect(first).toBeVisible();
+			await expect(first.locator(".cue")).toContainText("last");
+			// The prefilled inputs are the whole point of the day view: logging should be
+			// two taps, not two numbers typed from memory.
+			await expect(first.locator(".entry .num").first()).not.toHaveValue("0");
+
+			await first.locator(".entry .num").first().fill("22.5");
+			await first.locator(".entry .num").nth(1).fill("9");
+			await first.locator(".log").click();
+			await expect(first.locator(".chip").first()).toContainText("22.5");
+			await expect(first.locator(".chip").first()).toContainText("9");
+
+			await expect(page.locator(".rest")).toBeVisible();
+			await page.locator(".rest .mini").last().click();
+			await expect(page.locator(".rest")).toHaveCount(0);
+
+			await first.locator(".chip").first().click();
+			await page.locator(".edit .num").nth(1).fill("5");
+			await page.locator(".edit .mini.ok").click();
+			await expect(first.locator(".chip").first()).toContainText("5");
+
+			const withPlan = await page.locator(".ex").count();
+			await page.getByRole("button", { name: "＋ Exercise" }).click();
+			await page.locator(".sheet .search").fill("Curl");
+			await expect(page.locator(".sheet .row").first()).toBeVisible();
+			await page.locator(".sheet .row").first().click();
+			await expect.poll(() => page.locator(".ex").count()).toBe(withPlan + 1);
+
+			await page.locator(".ex").last().locator(".tool.danger").click();
+			await expect.poll(() => page.locator(".ex").count()).toBe(withPlan);
+		} finally {
+			await wipeDay(scratch);
 		}
 	});
 });

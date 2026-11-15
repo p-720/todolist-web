@@ -3,10 +3,14 @@
   import dayjs from 'dayjs';
   import { base } from '$app/paths';
   import WorkoutGraph from '$lib/components/WorkoutGraph.svelte';
+  import WorkoutDay from '$lib/components/WorkoutDay.svelte';
 
   let loading = true;
   let error = '';
-  let view = 'history';
+  let view = 'day';
+  // Empty until mounted: the day is a calendar date, and computing it during SSR would
+  // pick the server's timezone and then flash a different day on hydration.
+  let dayDate = '';
   let summary = null;
   let history = [];
   let historyCursor = null;
@@ -79,6 +83,11 @@
     }
   }
 
+  function openDay(date) {
+    dayDate = date;
+    view = 'day';
+  }
+
   async function changeRange(next) {
     range = next;
     if (openExerciseId) overview = await getJson(`stats?type=exercise&exerciseId=${openExerciseId}&range=${range}`);
@@ -108,6 +117,7 @@
   }
 
   onMount(() => {
+    dayDate = dayjs().format('YYYY-MM-DD');
     loadAll();
     window.addEventListener('sync:workouts', onSync);
     return () => window.removeEventListener('sync:workouts', onSync);
@@ -213,6 +223,7 @@
       {/if}
     </section>
   {:else}
+    {#if view !== 'day'}
     <section class="card summary">
       <div class="stats">
         <div><span>{kg(summary.volume)}</span><span class="stat-label">total volume</span></div>
@@ -224,16 +235,22 @@
         <p class="note">{dayjs(summary.first_date).format('D MMM YYYY')} → {dayjs(summary.last_date).format('D MMM YYYY')}</p>
       {/if}
     </section>
+    {/if}
 
     <div class="seg tabs">
+      <button class="seg-btn" class:active={view === 'day'} on:click={() => (view = 'day')}>Day</button>
       <button class="seg-btn" class:active={view === 'history'} on:click={() => (view = 'history')}>History</button>
       <button class="seg-btn" class:active={view === 'pbs'} on:click={() => (view = 'pbs')}>Records</button>
       <button class="seg-btn" class:active={view === 'exercises'} on:click={() => (view = 'exercises')}>Exercises</button>
     </div>
 
-    {#if view === 'history'}
+    {#if view === 'day'}
+      {#if dayDate}
+        <WorkoutDay bind:date={dayDate} onOpenExercise={openExercise} />
+      {/if}
+    {:else if view === 'history'}
       {#each history as day}
-        <article class="card day-row">
+        <article class="card day-row clickable" role="button" tabindex="0" on:click={() => openDay(day.date)} on:keydown={(e) => e.key === 'Enter' && openDay(day.date)}>
           <div class="day-top">
             <span class="day-date">{dayLabel(day.date)}</span>
             <span class="day-volume">{kg(day.volume)}</span>
@@ -362,6 +379,14 @@
   .stats .stat-label {
     font-size: 11px;
     color: #6c7086;
+  }
+
+  .day-row.clickable {
+    cursor: pointer;
+  }
+
+  .day-row.clickable:hover {
+    border-color: #45475a;
   }
 
   .seg {

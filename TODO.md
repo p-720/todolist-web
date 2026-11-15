@@ -297,3 +297,36 @@ scale, tap targets ≥44px, hover/press feedback on every control, no filler cop
       pushed the range chips off the card; target card showed "0 kg now" because the
       exercise overview returned the raw `exercise_targets` row without `current_e1rm`;
       "1 exercises" → "1 exercise".
+
+### Implementation order (M2 — log a day)
+
+- [x] 1. day tree carries `last` (previous session's weight/reps) and `isRecord` per set
+- [x] 2. day mutations: add/remove exercise, reorder, move between blocks; add/rename/
+      reorder/delete blocks
+- [x] 3. plans: `GET/POST /templates`, `POST /templates/[id]/apply` (idempotent), save a day
+      as a plan; `GET /settings` for rest defaults
+      — dead code until then: `moveSessionExercise` asked for a column `ws.session_id` that
+      does not exist (every move would 500) and `addGroup` returned the prepared statement
+      instead of its rowid.
+      — `routines` (2 imported rows) has no children table, so the picker lists plans
+      (`session_templates`, 9) — the weekday ones are what the source app actually logged.
+      Consider dropping `routines` or importing routine → section links.
+- [x] 4. `WorkoutDay.svelte` — blocks, set chips (tap to edit, long-press/right-click to
+      tick), prefilled log row, remove/reorder, exercise picker, plan sheet, rest timer bar
+- [x] 5. `WorkoutView.svelte` — Day tab first and default; History day rows open that day
+- [x] 6. `src/lib/rest-timer.js` + `tests/rest-timer.test.mjs` (delegated) — 18 tests, and
+      it matched the surface the component already called, so no UI edit was needed
+- [x] 7. day-view spec in `tests/workouts.spec.js` + browser pass at 390 / 900 / 1440
+      (15 shots via `scripts/shots.mjs`). What the pass caught:
+      — `removeExercise` dropped its draft row *before* reloading, and the prefill inputs
+        bind `draft[ex.id].weight` directly, so the render in between read `.weight` off
+        undefined and threw the whole day view away. Cleanup now happens after the reload.
+      — two GETs could race (date flip, or a mutation's reload vs a timer-driven one) and
+        an older response could repaint deleted rows; `loadDay` now has a generation guard.
+      — after logging a set the prefill still offered the *previous session's* last set.
+        It now offers what you just logged, which is what makes mid-workout logging fast.
+      — "1 exercises" in the plan sheet.
+      Caveat for future specs: Playwright auto-dismisses `confirm()`, so removing an
+      exercise that has sets needs `page.on('dialog')` handled, and `getByRole` name
+      matching is substring-ish — "Plan" also hits "Save as plan" without `exact: true`.
+- [ ] 8. exercise editor + category CRUD screens
