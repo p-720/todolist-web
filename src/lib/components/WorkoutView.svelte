@@ -96,6 +96,10 @@
     return dayjs(date).format('ddd D MMM YYYY');
   }
 
+  function plural(n, word) {
+    return `${n} ${word}${n === 1 ? '' : word.endsWith('s') ? 'es' : 's'}`;
+  }
+
   $: activeMetric = METRICS.find((m) => m.key === metric) || METRICS[0];
 
   function onSync() {
@@ -235,8 +239,8 @@
             <span class="day-volume">{kg(day.volume)}</span>
           </div>
           <div class="day-meta">
-            <span>{day.set_count} sets</span>
-            <span>{day.exercise_count} exercises</span>
+            <span>{plural(day.set_count, 'set')}</span>
+            <span>{plural(day.exercise_count, 'exercise')}</span>
             {#each day.categories as cat}
               <span class="dot" style="background: {cat.color}" title={`${cat.name}: ${cat.sets} sets`}></span>
             {/each}
@@ -368,6 +372,9 @@
     border-radius: 10px;
     padding: 3px;
     overflow-x: auto;
+    /* .main-panel is a height-capped flex column; overflow-x:auto zeroes min-height:auto,
+       so a shrinkable .seg collapses to 8px and clips its own buttons. */
+    flex: none;
   }
 
   .tabs {
@@ -721,6 +728,9 @@
 
     .controls .seg:first-child {
       flex: 1;
+      /* without this the metrics bar refuses to shrink below its labels and pushes
+         the range chips off the right edge of the card */
+      min-width: 0;
     }
   }
 </style>

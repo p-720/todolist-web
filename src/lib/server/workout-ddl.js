@@ -2,6 +2,10 @@
 // One copy on purpose: the importer and the app disagreeing about column names is
 // the exact class of bug the reminders.js schema mirror already has.
 
+// Shared by the app (which appends to it) and the importer (which writes it): a day
+// whose fallback group is spelled differently ends up split across two groups.
+export const DEFAULT_GROUP_NAME = "Superset 1";
+
 export const WORKOUT_TABLES = `
     CREATE TABLE IF NOT EXISTS exercise_categories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

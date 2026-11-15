@@ -4,6 +4,7 @@
 // Personal-record rules are NEVER evaluated here — they live in
 // src/lib/workout-math.js so the same numbers can be asserted without a browser.
 import { getDb } from "./db.ts";
+import { DEFAULT_GROUP_NAME } from "./workout-ddl.js";
 import { e1rm, prEvents, repMaxTable } from "../workout-math.js";
 
 function now() {
@@ -286,6 +287,19 @@ export function getWorkoutDay(userId, date) {
 	return { date, session, groups: orderedGroups, exercises: withSets };
 }
 
+// The day tree renders a header per group, so a session_exercise without one has no
+// label to show. The last group of the day is where a new exercise belongs; a day with
+// no group at all gets the same name the importer gives its leftover rows.
+function ensureGroup(db, sessionId) {
+	const found = db
+		.prepare("SELECT id FROM session_groups WHERE session_id = ? ORDER BY order_index DESC, id DESC LIMIT 1")
+		.get(sessionId);
+	if (found) return found.id;
+	return db
+		.prepare("INSERT INTO session_groups (session_id, name, color, order_index) VALUES (?, ?, NULL, 0)")
+		.run(sessionId, DEFAULT_GROUP_NAME).lastInsertRowid;
+}
+
 // Adding an exercise to a day appends to the last group — the user logs one
 // superset per day in their whole history, so asking which group each time
 // would be friction for a case that never happens.
@@ -295,15 +309,16 @@ function sessionExerciseFor(userId, date, exerciseId, groupId) {
 	const existing = db
 		.prepare("SELECT * FROM session_exercises WHERE session_id = ? AND exercise_id = ?")
 		.get(session.id, exerciseId);
-	if (existing) return existing;
-
-	let group = groupId;
-	if (!group) {
-		group =
-			db
-				.prepare("SELECT id FROM session_groups WHERE session_id = ? ORDER BY order_index DESC, id DESC LIMIT 1")
-				.get(session.id)?.id ?? null;
+	// id, not the row: callers bind this straight into a statement, and an object would
+	// be read as named parameters.
+	if (existing) {
+		if (existing.group_id == null) {
+			db.prepare("UPDATE session_exercises SET group_id = ? WHERE id = ?").run(ensureGroup(db, session.id), existing.id);
+		}
+		return existing.id;
 	}
+
+	const group = groupId || ensureGroup(db, session.id);
 	const next =
 		(db
 			.prepare("SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM session_exercises WHERE session_id = ?")
@@ -655,7 +670,7 @@ export function getExerciseOverview(userId, exerciseId, range) {
 
 	const table = repMaxTable(sets);
 	const events = prEvents(sets);
-	const target = getTargetForExercise(userId, exerciseId);
+	const target = withTargetProgress(userId, getTargetForExercise(userId, exerciseId));
 
 	return {
 		exercise,
@@ -685,6 +700,22 @@ export function getExerciseOverview(userId, exerciseId, range) {
 
 // --- estimated-1RM targets ---------------------------------------------------
 
+// A raw exercise_targets row is not renderable: the card needs the e1RM you are
+// standing at to know how far the goal is. Shared so the target list and the exercise
+// detail cannot drift apart.
+function withTargetProgress(userId, target) {
+	if (!target) return null;
+	const best = round2(repMaxTable(getSetsForExercise(userId, target.exercise_id)).bestE1rm ?? 0);
+	return {
+		...target,
+		current_e1rm: best,
+		// Actionable line: standing at the machine, "reach 12kg e1RM" is not
+		// something you can aim at, "10 reps at 8.4kg" is.
+		at_ten_reps: round2((best || target.target_e1rm_kg) * (1.0278 - 0.0278 * 10)),
+		reached: best >= round2(target.target_e1rm_kg),
+	};
+}
+
 export function getTargets(userId) {
 	const db = getDb();
 	return db
@@ -697,17 +728,7 @@ export function getTargets(userId) {
           ORDER BY t.order_index, e.name`,
 		)
 		.all(userId)
-		.map((t) => {
-			const best = round2(repMaxTable(getSetsForExercise(userId, t.exercise_id)).bestE1rm ?? 0);
-			return {
-				...t,
-				current_e1rm: best,
-				// Actionable line: standing at the machine, "reach 12kg e1RM" is not
-				// something you can aim at, "10 reps at 8.4kg" is.
-				at_ten_reps: round2((best || t.target_e1rm_kg) * (1.0278 - 0.0278 * 10)),
-				reached: best >= round2(t.target_e1rm_kg),
-			};
-		});
+		.map((t) => withTargetProgress(userId, t));
 }
 
 export function getTargetForExercise(userId, exerciseId) {

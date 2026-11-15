@@ -277,15 +277,23 @@ scale, tap targets ≥44px, hover/press feedback on every control, no filler cop
 
 ### Implementation order (M1)
 
-- [ ] 1. `src/lib/server/workout-ddl.js` (shared DDL, imported by `db.ts` AND the import script —
+- [x] 1. `src/lib/server/workout-ddl.js` (shared DDL, imported by `db.ts` AND the import script —
       no mirror, so no drift) + `db.ts` tables, `migrateWorkouts(db)`, workout query layer
-- [ ] 2. `src/lib/workout-math.js` — e1RM, rep-max table, PR events, volume/breakdown/week math
-- [ ] 3. `tests/workout-math.test.mjs` — unit tests on the math (exact numbers, no browser)
-- [ ] 4. `scripts/import-fitnotes.mjs` — idempotent importer + checksum report
-- [ ] 5. run import against local `data/pomotasker.db`, verify checksums (db backed up first)
-- [ ] 6. `src/routes/api/workout/**` — day, sets, exercises, stats (pb/exercise/history)
-- [ ] 7. `BottomNav.svelte` + `SideNav.svelte` — "Workout" tab
-- [ ] 8. `src/lib/components/WorkoutView.svelte` — history + PB list + exercise drill-down + SVG line graph
-- [ ] 9. `src/lib/stores/sync.js` + `+layout.svelte` — `workouts:update` → `sync:workouts`
-- [ ] 10. `tests/workouts.spec.js` — login, PB numbers, graph renders, add a set, PR state
-- [ ] 11. build + browser check at 390 / 900 / 1440
+- [x] 2. `src/lib/workout-math.js` — e1RM, rep-max table, PR events, volume/breakdown/week math
+- [x] 3. `tests/workout-math.test.mjs` — unit tests on the math (exact numbers, no browser)
+- [x] 4. `scripts/import-fitnotes.mjs` — idempotent importer + checksum report
+- [x] 5. run import against local `data/pomotasker.db`, verify checksums (db backed up first)
+      — 2817 rows: 114 exercises, 215 days, 1589 sets, 6 targets, 8 settings. Second run reports
+      `no-op: 0 rows inserted anywhere`.
+- [x] 6. `src/routes/api/workout/**` — day, sets, exercises, stats (pb/exercise/history)
+      (`/days` and `/routines` were never needed: the root `+layout` load feeds the day list)
+- [x] 7. `BottomNav.svelte` + `SideNav.svelte` — "Workout" tab
+- [x] 8. `src/lib/components/WorkoutView.svelte` — history + PB list + exercise drill-down + SVG line graph
+- [x] 9. `src/lib/stores/sync.js` + `+layout.svelte` — `workouts:update` → `sync:workouts`
+- [x] 10. `tests/workouts.spec.js` — login, PB numbers, graph renders, add a set, PR state
+- [x] 11. build + browser check at 390 / 900 / 1440
+      — fixed from the browser pass: `.seg` collapsed to 8px inside the height-capped
+      `.main-panel` flex column (clipped the History/Records/Exercises bar); metrics bar
+      pushed the range chips off the card; target card showed "0 kg now" because the
+      exercise overview returned the raw `exercise_targets` row without `current_e1rm`;
+      "1 exercises" → "1 exercise".
