@@ -1,5 +1,6 @@
 <script>
   import dayjs from 'dayjs';
+  import { createEventDispatcher } from 'svelte';
 
   // Hand-drawn SVG: the repo has no chart dependency and DEPLOY.md pins the
   // runtime to node 18 / no-ICU / armv7, so nothing gets installed for a graph.
@@ -8,6 +9,8 @@
   export let height = 168;
   export let valueSuffix = '';
   export let seriesLabel = 'value';
+
+  const dispatch = createEventDispatcher();
 
   const PAD_L = 36;
   const PAD_R = 12;
@@ -68,7 +71,12 @@
   }
 
   function pickPoint(event) {
-    if (!chart) return;
+    const i = nearestIndex(event);
+    if (i >= 0) hovered = i;
+  }
+
+  function nearestIndex(event) {
+    if (!chart) return -1;
     const rect = event.currentTarget.getBoundingClientRect();
     const rel = ((event.clientX - rect.left) / rect.width) * chart.width;
     let best = 0;
@@ -80,11 +88,17 @@
         best = i;
       }
     });
-    hovered = best;
+    return best;
   }
 
-  // Pointer-only by choice: the rep-max table and PR list below the graph carry
-  // the same numbers, so nothing is reachable only through the pointer.
+  // A point is a session, so tapping one is the shortest way from a curve back to the
+  // day that produced it. Nothing here is reachable only through the pointer: the
+  // rep-max table and PR list below carry the same numbers, and History lists the days.
+  function selectPoint(event) {
+    pickPoint(event);
+    const point = series[hovered];
+    if (point) dispatch('select', { date: point.date, value: point.value, index: hovered });
+  }
   function format(value) {
     const rounded = Math.round(value * 100) / 100;
     return `${rounded}${valueSuffix}`;
@@ -104,7 +118,7 @@
       aria-label="{seriesLabel} over time"
       on:mousemove={pickPoint}
       on:mouseleave={() => (hovered = -1)}
-      on:click={pickPoint}
+      on:click={selectPoint}
     >
       {#each chart.grid as g}
         <line x1={PAD_L} y1={g.y} x2={boxW - PAD_R} y2={g.y} stroke="#363a4f" stroke-width="1" />
@@ -134,7 +148,7 @@
     {#if hovered >= 0 && series[hovered]}
       <div class="tip" style="left: {(chart.coords[hovered][0] / chart.width) * 100}%">
         <span class="tip-value">{format(series[hovered].value)}{valueSuffix}</span>
-        <span class="tip-date">{dayjs(series[hovered].date).format('D MMM YYYY')}</span>
+        <span class="tip-date">{dayjs(series[hovered].date).format('D MMM YYYY')} · open day</span>
       </div>
     {/if}
   </div>
@@ -153,6 +167,8 @@
     width: 100%;
     height: auto;
     touch-action: pan-y;
+    /* The whole plot is a hit target for "open that day", so it should look like one. */
+    cursor: pointer;
   }
 
   .tip {

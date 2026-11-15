@@ -99,6 +99,9 @@
   function openDay(date) {
     dayDate = date;
     view = 'day';
+    // The detail card renders ahead of the tab switch, so a jump from a graph point to
+    // its day would otherwise just re-render the exercise you were already looking at.
+    openExerciseId = null;
   }
 
   async function changeRange(next) {
@@ -195,6 +198,7 @@
           color={activeMetric.color}
           valueSuffix={activeMetric.suffix}
           seriesLabel={activeMetric.label}
+          on:select={(e) => openDay(e.detail.date)}
         />
 
         <div class="stats">
@@ -262,6 +266,7 @@
         <WorkoutDay bind:date={dayDate} onOpenExercise={openExercise} />
       {/if}
     {:else if view === 'history'}
+      <div class="card-grid cols">
       {#each history as day}
         <article class="card day-row clickable" role="button" tabindex="0" on:click={() => openDay(day.date)} on:keydown={(e) => e.key === 'Enter' && openDay(day.date)}>
           <div class="day-top">
@@ -277,13 +282,14 @@
           </div>
         </article>
       {/each}
+      </div>
       {#if historyCursor}
         <button class="more" on:click={loadMore}>Older sessions</button>
       {/if}
     {:else if view === 'pbs'}
       <p class="section-title">Recent records</p>
       {#if pbs.events.length}
-        <ul class="pr-list">
+        <ul class="pr-list cols">
           {#each pbs.events as pr}
             <li>
               <span class="pr-date">{dayLabel(pr.date)}</span>
@@ -298,7 +304,7 @@
       {/if}
 
       <p class="section-title">Per exercise</p>
-      <div class="table">
+      <div class="table cols">
         {#each pbs.leaders as leader}
           <button class="row" on:click={() => openExercise(leader.exercise_id)}>
             <span class="dot" style="background: {leader.category_color}"></span>
@@ -321,7 +327,7 @@
           {/each}
         </div>
       {/if}
-      <div class="table">
+      <div class="table cols">
         {#each exercises as ex}
           <button class="row" on:click={() => openExercise(ex.id)}>
             <span class="dot" style="background: {ex.category_color}"></span>
@@ -707,6 +713,29 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+  }
+
+  /* One long column reads fine on a phone and badly on a desktop, where a record you
+     logged in 2024 sits a hundred scrolls below today. Two columns from 1100px, three
+     from 1500 - the rail takes ~330px of the width, so 1100 is where a second column
+     stops squeezing the row text. */
+  @media (min-width: 1100px) {
+    .table.cols,
+    .pr-list.cols,
+    .card-grid.cols {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px 14px;
+      align-items: start;
+    }
+  }
+
+  @media (min-width: 1500px) {
+    .table.cols,
+    .pr-list.cols,
+    .card-grid.cols {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
   }
 
   .row {
