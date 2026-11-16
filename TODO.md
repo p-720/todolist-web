@@ -372,13 +372,16 @@ breakdown, rep-max grid. What the tab still cannot do is in *Follow-ups from usi
       — left in the GET, unwritable, so nobody ships a control that changes nothing.
       — the rest input has no min/max/step: a native constraint violation blocks form submit
         silently and turned Save into a dead button. The endpoint's 400 sentence is the validator.
-- [ ] 3. Multi-device sync — no workout code ever sends `workouts:update`, so a phone-logged set
-      does not appear in an open browser tab until that tab refocuses.
-      `send()` dispatches **locally first**, so the naive fix makes a tab refetch the day it just
-      optimistically updated, then the server's echo hands it a second one. Incoming carries
-      `clientId`; the local dispatch carries nothing. `ws-server.js` also echoes to the sender.
-- [ ] 3. Multi-device sync — no workout code ever sends `workouts:update`, so a phone-logged set
-      does not appear in an open browser tab until that tab refocuses.
+- [x] 3. Multi-device sync — `1326007`. Every workout write goes through one named helper.
+      The wire echo was **already** filtered by `clientId`, so the leftover refetch came from
+      `send()` dispatching locally first — and that copy carries no `clientId` at all, so the fix
+      is tagging the local dispatch, not adding a filter. Only `workouts:update` carries a detail
+      object, so habits/goals/sessions/notes/timer receive byte-identical events.
+      — the day view defers a remote refresh while a field is focused (every logged set is a live
+        input) and coalesces a burst into one GET.
+      — `ws-server.js` still echoes to the sender. It should gain an additive
+        `broadcastToUser(..., { exceptSocket })` and `clientId` should stop being a client-side
+        `Math.random()` — decide with the Android app in view, not as a bare edit.
 - [ ] 4. Unarchive endpoint + "show all exercises", so the 89 never-trained exercises are
       reachable and hard Delete stops being dead code.
 
