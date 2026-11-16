@@ -5,6 +5,7 @@
   import { restActive, restProgress, configureRest, startRest, stopRest } from '$lib/stores/rest.js';
   import { bestRepsForWeight } from '$lib/workout-math.js';
   import RestTimerCard from '$lib/components/RestTimerCard.svelte';
+  import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 
   export let date;
   export let onOpenExercise = null;
@@ -26,6 +27,19 @@
   let planSaving = false;
   let planName = '';
   let searchTimer = null;
+  // What to do once the user confirms. The alternative is a promise around the dialog, and
+  // that makes every caller async for no reason the reader benefits from.
+  let pending = null;
+
+  function ask({ title, body, confirmLabel = 'Delete', run }) {
+    pending = { title, body, confirmLabel, run };
+  }
+
+  function confirmPending() {
+    const job = pending;
+    pending = null;
+    job?.run();
+  }
 
   async function getJson(url) {
     const res = await fetch(`${base}/api/workout/${url}`);
@@ -180,7 +194,19 @@
 
   async function removeExercise(ex) {
     const count = ex.sets?.length || 0;
-    if (count && !confirm(`${ex.name}: remove it and its ${count} logged ${count === 1 ? 'set' : 'sets'} from this day?`)) return;
+    if (!count) {
+      await dropExercise(ex);
+      return;
+    }
+    ask({
+      title: `Remove ${ex.name}`,
+      body: `That takes its ${count} logged ${count === 1 ? 'set' : 'sets'} off this day.`,
+      confirmLabel: 'Remove',
+      run: () => dropExercise(ex),
+    });
+  }
+
+  async function dropExercise(ex) {
     try {
       await send('DELETE', `day/exercises/${ex.id}`);
       // Drop the draft row only once the reload has dropped the exercise: the prefill
@@ -224,13 +250,19 @@
   }
 
   async function removeGroup(group) {
-    if (!confirm(`Delete the block "${group.name || 'Exercises'}"? Its exercises stay on the day.`)) return;
-    try {
-      await send('DELETE', `day/groups/${group.id}`);
-      await loadDay();
-    } catch (e) {
-      say('Could not delete that block.', 'warn');
-    }
+    ask({
+      title: `Delete ${group.name || 'Exercises'}`,
+      body: 'The block goes; its exercises stay on the day.',
+      confirmLabel: 'Delete',
+      run: async () => {
+        try {
+          await send('DELETE', `day/groups/${group.id}`);
+          await loadDay();
+        } catch (e) {
+          say('Could not delete that block.', 'warn');
+        }
+      },
+    });
   }
 
   // --- exercise picker ------------------------------------------------------
@@ -492,15 +524,6 @@
             </span>
           </div>
 
-          {#if ex.last}
-            <p class="cue">
-              last {dayjs(ex.last.date).format('D MMM')}:
-              {ex.last.sets.map((s) => `${s.weight}×${s.reps}`).join(' ')}
-            </p>
-          {:else}
-            <p class="cue">first time logging {ex.name}</p>
-          {/if}
-
           {#if ex.sets.length}
             <div class="set-list">
               {#each ex.sets as set, i (set.id)}
@@ -649,6 +672,15 @@
     <RestTimerCard variant="bar" progress={$restProgress} />
   </div>
 {/if}
+
+<ConfirmDialog
+  open={pending != null}
+  title={pending ? pending.title : ''}
+  body={pending ? pending.body : ''}
+  confirmLabel={pending ? pending.confirmLabel : 'Delete'}
+  on:confirm={confirmPending}
+  on:cancel={() => (pending = null)}
+/>
 
 <style>
   .loading, .note {
@@ -867,11 +899,6 @@
     overflow-wrap: anywhere;
   }
 
-  .cue {
-    color: #6c7086;
-    font-size: 12px;
-    margin: 4px 0 8px 16px;
-  }
 
   /* Logged sets are rows with live inputs (FitNotes' log screen), not chips you have
      to tap into an edit mode. Two columns stay aligned because the number boxes share

@@ -563,8 +563,26 @@ function previousWorkout(userId, exerciseId, date) {
 
 export function addExerciseToDay(userId, { date, exerciseId, groupId }) {
 	if (!getExercise(userId, exerciseId)) return { error: "unknown exercise", status: 404 };
+	const db = getDb();
 	const id = sessionExerciseFor(userId, date, exerciseId, groupId);
+	copyPreviousSets(db, userId, { id, exerciseId, date });
 	return { id };
+}
+
+// What the last session held becomes today's rows, ready to adjust and tick off. FitNotes
+// does this, and it is what makes a familiar session a tick-off instead of a typing test.
+// The copies start unticked, so the day still shows what you have actually done, and only
+// a fresh add copies: `sessionExerciseFor` is idempotent, so a second tap on the same
+// exercise would otherwise double its rows.
+function copyPreviousSets(db, userId, { id, exerciseId, date }) {
+	if (db.prepare("SELECT COUNT(*) AS n FROM workout_sets WHERE session_exercise_id = ?").get(id).n) return;
+	const last = previousWorkout(userId, exerciseId, date);
+	if (!last?.sets?.length) return;
+	const insert = db.prepare(
+		`INSERT INTO workout_sets (session_exercise_id, user_id, exercise_id, date, weight_kg, reps, is_complete, order_index, logged_at)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+	);
+	last.sets.forEach((s, i) => insert.run(id, userId, exerciseId, date, s.weight, s.reps, i, now()));
 }
 
 // Deleting an exercise from a day takes that day's sets with it. Leaving them would

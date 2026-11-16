@@ -219,8 +219,11 @@ test.describe("Workout tab", () => {
 			await picks.nth(1).click();
 			await expect(page.locator(".ex")).toHaveCount(2);
 
-			// Nothing is logged under these two, so un-ticking removes without asking.
+			// Un-ticking removes the exercise, and since adding it stamped in sets from
+			// its last session, that removal asks first - in the app's own dialog now.
 			await planBlock.locator(".pick.ticked").first().click();
+			await expect(page.getByRole("alertdialog")).toContainText("Remove");
+			await page.getByRole("button", { name: "Remove", exact: true }).click();
 			await expect(page.locator(".ex")).toHaveCount(1);
 			await expect(planBlock.locator(".pick.ticked")).toHaveCount(1);
 
@@ -235,9 +238,20 @@ test.describe("Workout tab", () => {
 
 			const first = page.locator(".ex").first();
 			await expect(first).toBeVisible();
-			await expect(first.locator(".cue")).toContainText("last");
-			// The prefilled inputs are the whole point of the day view: logging should be
-			// two taps, not two numbers typed from memory.
+
+			// Adding an exercise stamps in the sets from your last session for it, so
+			// everything below counts relative to what the add seeded instead of assuming
+			// an empty exercise. Read from the API: the day view is the thing under test.
+			const seededBody = await (await request.get(api(`day?date=${scratch}`), { headers })).json();
+			const seededFrom = seededBody.exercises[0].last.sets;
+			expect(seededFrom.length).toBeGreaterThan(0);
+			await expect(first.locator(".set-row")).toHaveCount(seededFrom.length);
+			await expect(first.locator(".set-row").first().locator("input").first()).toHaveValue(String(seededFrom[0].weight));
+			await expect(first.locator(".set-row").first().locator("input").nth(1)).toHaveValue(String(seededFrom[0].reps));
+			// The copies come in unticked: a day should only look as done as it is.
+			await expect(first.locator(".set-row.done")).toHaveCount(0);
+
+			// The draft row is still there for the set after these.
 			await expect(first.locator(".entry .num").first()).not.toHaveValue("0");
 
 			await first.locator(".entry .num").first().fill("22.5");
@@ -245,9 +259,10 @@ test.describe("Workout tab", () => {
 			await first.locator(".log").click();
 
 			// The set landed as a row, and the row is the editor: no tap-into-edit-mode.
-			await expect(first.locator(".set-row")).toHaveCount(1);
-			await expect(first.locator(".set-row input").first()).toHaveValue("22.5");
-			await expect(first.locator(".set-row input").nth(1)).toHaveValue("9");
+			await expect(first.locator(".set-row")).toHaveCount(seededFrom.length + 1);
+			const logged = first.locator(".set-row").nth(seededFrom.length);
+			await expect(logged.locator("input").first()).toHaveValue("22.5");
+			await expect(logged.locator("input").nth(1)).toHaveValue("9");
 
 			// Two rest cards exist at once (mobile bar, desktop sidebar card) and CSS
 			// picks one, so the spec has to name the one its viewport shows.
@@ -257,23 +272,23 @@ test.describe("Workout tab", () => {
 			await expect(page.locator(".rest-slot .rest")).toHaveCount(0);
 
 			// Editing a logged set is just typing in it and leaving the field.
-			await first.locator(".set-row input").nth(1).fill("5");
-			await first.locator(".set-row input").nth(1).blur();
+			await logged.locator("input").nth(1).fill("5");
+			await logged.locator("input").nth(1).blur();
 			await expect.poll(async () => {
 				const res = await request.get(api(`day?date=${scratch}`), { headers: { Authorization: `Bearer ${await mintToken()}` } });
 				const body = await res.json();
-				return body.exercises[0].sets[0].reps;
+				return body.exercises[0].sets.at(-1).reps;
 			}).toBe(5);
 
 			// Ticking a set is "that one is done", which is what arms the break. A set
 			// logged with markComplete on arrives already ticked, so un-tick and re-tick:
 			// the re-tick is the "I fixed a mistake, give me my break back" case.
-			await first.locator(".set-row .tool.tick").click();
-			await expect(first.locator(".set-row").first()).not.toHaveClass(/done/);
+			await logged.locator(".tool.tick").click();
+			await expect(logged).not.toHaveClass(/done/);
 			await expect(page.locator(".rest-slot .rest")).toHaveCount(0);
 
-			await first.locator(".set-row .tool.tick").click();
-			await expect(first.locator(".set-row").first()).toHaveClass(/done/);
+			await logged.locator(".tool.tick").click();
+			await expect(logged).toHaveClass(/done/);
 			await expect(page.locator(".rest-slot .rest")).toBeVisible();
 			await page.locator(".rest-slot .mini").last().click();
 
@@ -284,7 +299,9 @@ test.describe("Workout tab", () => {
 			await page.locator(".sheet .row").first().click();
 			await expect.poll(() => page.locator(".ex").count()).toBe(withPlan + 1);
 
-			await page.locator(".ex").last().locator(".tool.danger").click();
+			// The exercise's own ✕, not one of the per-set ✕ that now sit in the rows.
+			await page.locator(".ex").last().getByLabel("Remove exercise").click();
+			await page.getByRole("button", { name: "Remove", exact: true }).click();
 			await expect.poll(() => page.locator(".ex").count()).toBe(withPlan);
 		} finally {
 			await wipeDay(scratch);
