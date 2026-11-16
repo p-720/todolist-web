@@ -357,6 +357,20 @@ breakdown, rep-max grid. What the tab still cannot do is in *Follow-ups from usi
       — No `kind` control: nothing in the app reads `kind`, so a `reps_only` option would
         promise a day view that hides the weight field, which does not exist.
 
+### Next (user-picked after M3)
+
+- [ ] 1. Plan editor — `PATCH`/`DELETE /templates/:id` (whole-structure replace in one
+      transaction; hard delete, a plan has no history), a sheet to rename / add / remove /
+      reorder exercises and blocks, and the plan's **own blocks carried through apply** (the
+      day-add endpoint has to accept a target block that may not exist yet). Plans are
+      immutable today: `templates` had no `PATCH`/`DELETE` at all, only `/apply`.
+- [ ] 2. Workout settings screen — global rest default / auto-start / sound / vibrate / weight
+      increment / mark-complete are seeded by the import and nothing in the UI can change them.
+- [ ] 3. Multi-device sync — no workout code ever sends `workouts:update`, so a phone-logged set
+      does not appear in an open browser tab until that tab refocuses.
+- [ ] 4. Unarchive endpoint + "show all exercises", so the 89 never-trained exercises are
+      reachable and hard Delete stops being dead code.
+
 ### Follow-ups from using it (2026-11-15)
 
 - [x] 1. Sets log as **rows with live inputs**, not chips you tap into an edit mode. Each
