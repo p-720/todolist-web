@@ -285,7 +285,14 @@ scale, tap targets ≥44px, hover/press feedback on every control, no filler cop
       range chips shared by both, in History below the grid) — `b3b2ed6`. `fillWeeks` fills the
       weeks you skipped because `volumeByWeek` deliberately omits them; `WorkoutGraph` grew a
       `bars` prop because a line through weekly volume invents the weeks you did not train.
-- [ ] 3. Rep-max grid screen in Records (`stats?type=repmax` already works — UI only)
+- [x] 3. Rep-max grid screen in Records (`stats?type=repmax` already works — UI only) — `af08f10`.
+      Needed a math fix first: `repMaxTable` only emitted rep counts you had done, so the grid
+      had holes where you never tested exactly 7 reps. A hole was not "unknown" — repMax(r) is
+      the best across sets of r reps *or more*, so it is a 7RM you never took. It now fills
+      maxReps → 1; `prEvents` and `holdsRepMax` verified unchanged in behaviour.
+
+**M3 done** (`a072ddb`, `890d3ea`, `af08f10`): month grid, weekly volume bars, muscle
+breakdown, rep-max grid. What the tab still cannot do is in *Follow-ups from using it* below.
 
 ### Implementation order (M1)
 
@@ -341,7 +348,14 @@ scale, tap targets ≥44px, hover/press feedback on every control, no filler cop
       Caveat for future specs: Playwright auto-dismisses `confirm()`, so removing an
       exercise that has sets needs `page.on('dialog')` handled, and `getByRole` name
       matching is substring-ish — "Plan" also hits "Save as plan" without `exact: true`.
-- [ ] 8. exercise editor + category CRUD screens
+- [x] 8. exercise editor + category CRUD screens — `be4877d`. Editor sheet on the drill-down
+      (name, category, notes, weight step, rest, favourite); category manager (rename, recolour
+      from the habit palette, add, delete).
+      — `DELETE /exercises/:id` is unreachable from the UI as built: the library filters
+        `set_count > 0`, so only exercises the app would let you delete are already hidden.
+        Archive is one-way (no unarchive endpoint).
+      — No `kind` control: nothing in the app reads `kind`, so a `reps_only` option would
+        promise a day view that hides the weight field, which does not exist.
 
 ### Follow-ups from using it (2026-11-15)
 
