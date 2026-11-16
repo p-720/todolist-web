@@ -4,6 +4,8 @@
   import { base } from '$app/paths';
   import WorkoutGraph from '$lib/components/WorkoutGraph.svelte';
   import WorkoutDay from '$lib/components/WorkoutDay.svelte';
+  import ExerciseEditor from '$lib/components/ExerciseEditor.svelte';
+  import CategoryManager from '$lib/components/CategoryManager.svelte';
 
   let loading = true;
   let error = '';
@@ -23,6 +25,8 @@
 
   let openExerciseId = null;
   let overview = null;
+  let editorOpen = false;
+  let categoriesOpen = false;
   let range = 'all';
   let metric = 'maxWeight';
 
@@ -75,14 +79,48 @@
     }
   }
 
+  async function loadExercises() {
+    return getJson(`exercises?orderBy=recent${categoryFilter ? `&categoryId=${categoryFilter}` : ''}`);
+  }
+
+  async function loadCategories() {
+    return getJson('categories');
+  }
+
   async function filterCategory(id) {
     categoryFilter = categoryFilter === id ? null : id;
     try {
-      exercises = await getJson(`exercises?orderBy=recent${categoryFilter ? `&categoryId=${categoryFilter}` : ''}`);
+      exercises = await loadExercises();
     } catch (e) {
       error = 'Could not filter by that category.';
       console.error(e);
     }
+  }
+
+  // The library rows, the chips and an open drill-down all draw from rows these sheets
+  // change, so a save refreshes all three instead of only the one it touched.
+  async function afterWorkoutEdit() {
+    try {
+      [exercises, categories] = await Promise.all([loadExercises(), loadCategories()]);
+      // A chip filtering on a category that has just been deleted would list nothing.
+      if (categoryFilter && !categories.some((c) => c.id === categoryFilter)) {
+        categoryFilter = null;
+        exercises = await loadExercises();
+      }
+      await reloadExercise();
+    } catch (e) {
+      error = 'Could not refresh the library.';
+      console.error(e);
+    }
+  }
+
+  // Archiving and deleting both take the exercise out of the library, so the card that
+  // was open on it goes back to the list rather than sitting on a vanished row.
+  function afterExerciseGone() {
+    editorOpen = false;
+    openExerciseId = null;
+    overview = null;
+    afterWorkoutEdit();
   }
 
   async function openExercise(id) {
@@ -149,12 +187,21 @@
 
   {#if openExerciseId}
     <section class="card detail">
-      <button class="back" on:click={() => (openExerciseId = null)}>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M19 12H5"></path><path d="M11 18l-6-6 6-6"></path>
-        </svg>
-        All exercises
-      </button>
+      <div class="detail-top">
+        <button class="back" on:click={() => (openExerciseId = null)}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M19 12H5"></path><path d="M11 18l-6-6 6-6"></path>
+          </svg>
+          All exercises
+        </button>
+        <button class="edit-link" on:click={() => (editorOpen = true)}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 20h9"></path>
+            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+          </svg>
+          Edit
+        </button>
+      </div>
 
       {#if overview}
         <div class="detail-head">
@@ -315,6 +362,15 @@
         {/each}
       </div>
     {:else}
+      <div class="lib-bar">
+        <button class="ghost-btn" on:click={() => (categoriesOpen = true)}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 5h7l9 9-7 7-9-9V5Z"></path>
+            <path d="M6.5 8.5h.01"></path>
+          </svg>
+          Categories
+        </button>
+      </div>
       {#if categories.length}
         <div class="chips">
           <button class="chip ghost" class:active={!categoryFilter} on:click={() => filterCategory(null)}>All</button>
@@ -330,7 +386,13 @@
       <div class="table cols">
         {#each exercises as ex}
           <button class="row" on:click={() => openExercise(ex.id)}>
-            <span class="dot" style="background: {ex.category_color}"></span>
+            {#if ex.is_favourite}
+              <svg class="star" style="color: {ex.category_color || '#6c7086'}" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="12 3 14.8 9 21.5 9.8 16.5 14.2 17.9 21 12 17.6 6.1 21 7.5 14.2 2.5 9.8 9.2 9"></polygon>
+              </svg>
+            {:else}
+              <span class="dot" style="background: {ex.category_color || '#6c7086'}"></span>
+            {/if}
             <span class="row-name">
               {ex.name}
               {#if ex.notes}<span class="row-sub">{ex.notes}</span>{/if}
@@ -346,6 +408,24 @@
       {/if}
     {/if}
   {/if}
+{/if}
+
+{#if editorOpen && overview}
+  <ExerciseEditor
+    exercise={overview.exercise}
+    {categories}
+    on:close={() => (editorOpen = false)}
+    on:changed={afterWorkoutEdit}
+    on:gone={afterExerciseGone}
+  />
+{/if}
+
+{#if categoriesOpen}
+  <CategoryManager
+    {categories}
+    on:close={() => (categoriesOpen = false)}
+    on:changed={afterWorkoutEdit}
+  />
 {/if}
 
 <style>
@@ -476,6 +556,71 @@
     flex-wrap: wrap;
   }
 
+  .detail-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .edit-link {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 12px;
+    background: none;
+    border: 1px solid #363a4f;
+    border-radius: 10px;
+    color: #a6adc8;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: color 150ms, border-color 150ms;
+  }
+
+  .edit-link:hover {
+    color: #b4befe;
+    border-color: #b4befe;
+  }
+
+  .lib-bar {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 2px;
+  }
+
+  .ghost-btn {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 10px;
+    background: none;
+    border: none;
+    border-radius: 10px;
+    color: #6c7086;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: color 150ms;
+  }
+
+  .ghost-btn:hover {
+    color: #b4befe;
+  }
+
+  /* Favourite replaces the category dot rather than adding a column: the star is painted
+     in the category colour, so it says both things in the same 14px. */
+  .star {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+  }
+
   .detail-head h2 {
     color: #e6e9f5;
     font-size: 20px;
@@ -493,7 +638,6 @@
     font-size: 13px;
     font-weight: 600;
     padding: 0;
-    margin-bottom: 8px;
     cursor: pointer;
   }
 

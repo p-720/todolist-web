@@ -13,6 +13,9 @@ const TEST_USER = process.env.POMOTASK_TEST_USER || "p720";
 
 /** Rows the spec writes, torn down by name so a failed run cannot pollute history. */
 const SCRATCH_EXERCISE = "Zz Spec Scratch Curl";
+const SCRATCH_RENAMED = "Zz Spec Renamed Curl";
+const SCRATCH_CATEGORY = "Zz Spec Scratch Category";
+const SCRATCH_RENAMED_CAT = "Zz Spec Renamed Category";
 
 let token = null;
 
@@ -79,6 +82,69 @@ function localDate(days) {
 	const d = new Date();
 	d.setDate(d.getDate() + days);
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// An exercise only lists in the library once it has a set behind it, so the editor tests
+// need one on the books - on a date ahead of everything, which wipeDay then removes
+// wholesale, session and all.
+async function createLoggedExercise(request, name, date) {
+	const headers = { Authorization: `Bearer ${await mintToken()}` };
+	const created = await (await request.post(api("exercises"), { headers, data: { name } })).json();
+	if (!created.id) throw new Error(`could not create ${name}: ${JSON.stringify(created)}`);
+	const logged = await (await request.post(api("sets"), { headers, data: { exerciseId: created.id, date, weight: 12.5, reps: 8 } })).json();
+	if (!logged.id) throw new Error(`could not log a set for ${name}: ${JSON.stringify(logged)}`);
+	return created.id;
+}
+
+// Archiving leaves a row in the library forever, so the spec's own exercises are
+// hard-deleted by the ids it minted. Sets go first: the API refuses to delete an exercise
+// that has history, and the rows the spec logged are its own.
+async function dropExercise(id) {
+	const db = new Database(DB_PATH);
+	const user = db.prepare("SELECT id FROM users WHERE username = ?").get(TEST_USER);
+	const sessions = db.prepare("SELECT DISTINCT session_id FROM session_exercises WHERE exercise_id = ?").all(id).map((r) => r.session_id);
+	db.prepare("DELETE FROM workout_sets WHERE user_id = ? AND exercise_id = ?").run(user.id, id);
+	db.prepare("DELETE FROM session_exercises WHERE exercise_id = ?").run(id);
+	db.prepare("DELETE FROM exercise_targets WHERE exercise_id = ?").run(id);
+	db.prepare("DELETE FROM exercises WHERE id = ?").run(id);
+	// A day emptied this way stays behind as a session with nothing in it, which shows up
+	// as a phantom 0-set day and survives every other teardown in the file.
+	for (const sid of sessions) {
+		if (db.prepare("SELECT COUNT(*) AS n FROM session_exercises WHERE session_id = ?").get(sid).n) continue;
+		db.prepare("DELETE FROM session_groups WHERE session_id = ?").run(sid);
+		db.prepare("DELETE FROM workout_sessions WHERE id = ?").run(sid);
+	}
+	db.close();
+}
+
+// Read straight from the file so a teardown still finds the row after the API has
+// archived it: the categories endpoint hides exactly what cleanup needs to see.
+function categoryRow(name) {
+	const db = new Database(DB_PATH, { readonly: true });
+	const row = db.prepare("SELECT id, name, color, archived_at FROM exercise_categories WHERE name = ?").get(name);
+	db.close();
+	return row ?? null;
+}
+
+async function dropCategory(name) {
+	const row = categoryRow(name);
+	if (!row) return;
+	const db = new Database(DB_PATH);
+	db.prepare("DELETE FROM exercise_categories WHERE id = ?").run(row.id);
+	db.close();
+}
+
+// deleteExerciseCategory creates the Uncategorised bucket on demand. When the user did
+// not have one before the run, the row this spec caused is the row it has to remove -
+// and only while nothing points at it.
+async function pruneUncategorised(createdByThisRun) {
+	if (!createdByThisRun) return;
+	const id = categoryRow("Uncategorised")?.id;
+	if (!id) return;
+	const db = new Database(DB_PATH);
+	const used = db.prepare("SELECT COUNT(*) AS n FROM exercises WHERE category_id = ?").get(id).n;
+	if (!used) db.prepare("DELETE FROM exercise_categories WHERE id = ?").run(id);
+	db.close();
 }
 
 test.describe("Workout tab", () => {
@@ -155,14 +221,7 @@ test.describe("Workout tab", () => {
 		} finally {
 			// Archive alone would leave the row in the library forever, so the spec's own
 			// rows are hard-deleted by the ids it minted.
-			const db = new Database(DB_PATH);
-			const sets = db.prepare("SELECT id FROM workout_sets WHERE user_id = ? AND exercise_id = ?").all((await db.prepare("SELECT id FROM users WHERE username = ?").get(TEST_USER)).id, created.id);
-			const del = db.prepare("DELETE FROM workout_sets WHERE id = ?");
-			for (const s of sets) del.run(s.id);
-			db.prepare("DELETE FROM session_exercises WHERE exercise_id = ?").run(created.id);
-			db.prepare("DELETE FROM exercise_targets WHERE exercise_id = ?").run(created.id);
-			db.prepare("DELETE FROM exercises WHERE id = ?").run(created.id);
-			db.close();
+			await dropExercise(created.id);
 		}
 	});
 
@@ -330,7 +389,12 @@ test.describe("Workout tab", () => {
 		try {
 			await page.setViewportSize({ width: 1440, height: 900 });
 			await openWorkout(page);
-			await page.locator(".day-head .arrow").nth(1).click();
+			// Land on `scratch` specifically: wiping a date the run never wrote to leaves
+			// every run's exercises behind, which is what a fixed one-arrow jump did.
+			for (let i = 0; i < 2; i++) {
+				await page.locator(".day-head .arrow").nth(1).click();
+				await page.waitForTimeout(250);
+			}
 			await expect(page.locator(".day-head .arrow")).toHaveCount(2);
 
 			await page.getByRole("button", { name: "＋ Exercise" }).click();
@@ -359,6 +423,208 @@ test.describe("Workout tab", () => {
 			await expect(page.locator(".rail-rest")).toHaveCount(0);
 		} finally {
 			await wipeDay(scratch);
+		}
+	});
+
+	test("exercise editor renames it, and the library behind the card agrees", async ({ page, request }) => {
+		const scratch = localDate(3);
+		await wipeDay(scratch);
+		let id = null;
+		try {
+			id = await createLoggedExercise(request, SCRATCH_EXERCISE, scratch);
+
+			await openWorkout(page);
+			await page.locator(".seg-btn", { hasText: "Exercises" }).first().click();
+			await page.locator(".table .row", { hasText: SCRATCH_EXERCISE }).first().click();
+			await expect(page.locator(".detail h2")).toHaveText(SCRATCH_EXERCISE);
+
+			await page.getByRole("button", { name: "Edit", exact: true }).click();
+			const editor = page.getByRole("dialog", { name: "Edit exercise" });
+			await expect(editor).toBeVisible();
+			// The sheet opens on what the card was already showing, not on empty fields.
+			await expect(editor.locator("input[type=text]").first()).toHaveValue(SCRATCH_EXERCISE);
+
+			await editor.locator("input[type=text]").first().fill(SCRATCH_RENAMED);
+			await editor.getByRole("switch", { name: "Favourite" }).click();
+			await editor.getByRole("button", { name: "Save", exact: true }).click();
+			await expect(editor).toHaveCount(0);
+
+			// Both halves of the screen have to move: the card the editor was opened from,
+			// and the list it was opened over.
+			await expect(page.locator(".detail h2")).toHaveText(SCRATCH_RENAMED);
+			await page.getByRole("button", { name: "All exercises" }).click();
+			const row = page.locator(".table .row", { hasText: SCRATCH_RENAMED }).first();
+			await expect(row).toBeVisible();
+			await expect(page.locator(".table .row", { hasText: SCRATCH_EXERCISE })).toHaveCount(0);
+			// The star replaces the category dot, so the favourite the editor set is visible
+			// where the library is read - and nothing else in this library is starred.
+			await expect(row.locator(".star")).toBeVisible();
+			await expect(page.locator(".table .star")).toHaveCount(1);
+			await page.screenshot({ path: "/tmp/editor-library-desktop.png" });
+
+			const stored = await (await request.get(api("exercises?orderBy=recent"), { headers: { Authorization: `Bearer ${await mintToken()}` } })).json();
+			expect(stored.find((e) => e.id === id).is_favourite).toBe(1);
+		} finally {
+			await wipeDay(scratch);
+			if (id) await dropExercise(id);
+		}
+	});
+
+	test("an exercise with history is offered archive only, never delete", async ({ page, request }) => {
+		const scratch = localDate(4);
+		await wipeDay(scratch);
+		let id = null;
+		try {
+			id = await createLoggedExercise(request, SCRATCH_EXERCISE, scratch);
+
+			await openWorkout(page);
+			await page.locator(".seg-btn", { hasText: "Exercises" }).first().click();
+			await page.locator(".table .row", { hasText: SCRATCH_EXERCISE }).first().click();
+			await page.getByRole("button", { name: "Edit", exact: true }).click();
+			const editor = page.getByRole("dialog", { name: "Edit exercise" });
+
+			// It has a logged set, so Delete is not offered at all, and the sheet says why
+			// rather than leaving the reader to find out from a failed request.
+			await expect(editor.getByRole("button", { name: "Delete", exact: true })).toHaveCount(0);
+			await expect(editor.getByText("1 set logged with it")).toBeVisible();
+
+			await editor.getByRole("button", { name: "Archive", exact: true }).click();
+			const confirm = page.getByRole("alertdialog");
+			await expect(confirm).toContainText("Archive this exercise?");
+			await expect(confirm).toContainText("stay in your history");
+			await confirm.getByTestId("confirm-yes").click();
+
+			await expect(editor).toHaveCount(0);
+			// Archiving takes it out of the library, so the card goes back to the list too.
+			await expect(page.locator(".detail")).toHaveCount(0);
+			await expect(page.locator(".table .row", { hasText: SCRATCH_EXERCISE })).toHaveCount(0);
+		} finally {
+			await wipeDay(scratch);
+			if (id) await dropExercise(id);
+		}
+	});
+
+	test("categories: add one, rename and recolour it, delete it while it is in use", async ({ page, request }) => {
+		const headers = { Authorization: `Bearer ${await mintToken()}` };
+		const scratchDay = localDate(5);
+		await wipeDay(scratchDay);
+		// Deleting is what risks leaving a bucket the user never asked for.
+		const bucketBefore = categoryRow("Uncategorised")?.id ?? null;
+		const list = async () => (await (await request.get(api("categories"), { headers })).json()).map((c) => c.name);
+		let exerciseId = null;
+		try {
+			exerciseId = await createLoggedExercise(request, SCRATCH_EXERCISE, scratchDay);
+
+			await openWorkout(page);
+			await page.locator(".seg-btn", { hasText: "Exercises" }).first().click();
+			await page.getByRole("button", { name: "Categories", exact: true }).click();
+			const sheet = page.getByRole("dialog", { name: "Categories" });
+			await expect(sheet).toBeVisible();
+
+			await sheet.getByRole("button", { name: "New category" }).click();
+			await sheet.locator(".new input").fill(SCRATCH_CATEGORY);
+			await sheet.locator('.new .swatch[aria-label="Colour #f38ba8"]').click();
+			await sheet.getByRole("button", { name: "Add", exact: true }).click();
+
+			const row = sheet.locator(".list .row", { hasText: SCRATCH_CATEGORY });
+			await expect(row).toBeVisible();
+			await expect(row).toContainText("none");
+			await expect(row.locator(".dot")).toHaveCSS("background-color", "rgb(243, 139, 168)");
+
+			// Rename and recolour happen in the one row, and the list redraws from the server.
+			await sheet.getByRole("button", { name: `Edit ${SCRATCH_CATEGORY}`, exact: true }).click();
+			await expect(sheet.locator(".edit-row .name")).toHaveValue(SCRATCH_CATEGORY);
+			await sheet.locator(".edit-row .name").fill(SCRATCH_RENAMED_CAT);
+			await sheet.locator('.edit-row .swatch[aria-label="Colour #a6e3a1"]').click();
+			await sheet.getByRole("button", { name: "Save", exact: true }).click();
+
+			const renamed = sheet.locator(".list .row", { hasText: SCRATCH_RENAMED_CAT });
+			await expect(renamed).toBeVisible();
+			await expect(renamed.locator(".dot")).toHaveCSS("background-color", "rgb(166, 227, 161)");
+			await expect(sheet.locator(".list .row", { hasText: SCRATCH_CATEGORY })).toHaveCount(0);
+			expect(await list()).toContain(SCRATCH_RENAMED_CAT);
+
+			// Closing has to show the same thing the sheet just changed.
+			await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
+			await expect(page.locator(".chips button.chip", { hasText: SCRATCH_RENAMED_CAT })).toBeVisible();
+
+			// Move an exercise into it from the editor, so the delete below has something
+			// to warn about, and the editor's category picker is exercised on the way.
+			await page.locator(".table .row", { hasText: SCRATCH_EXERCISE }).first().click();
+			await page.getByRole("button", { name: "Edit", exact: true }).click();
+			const editor = page.getByRole("dialog", { name: "Edit exercise" });
+			await editor.locator("select").selectOption({ label: SCRATCH_RENAMED_CAT });
+			await editor.getByRole("button", { name: "Save", exact: true }).click();
+			await expect(page.locator(".detail .chip", { hasText: SCRATCH_RENAMED_CAT })).toBeVisible();
+
+			await page.getByRole("button", { name: "All exercises" }).click();
+			await page.getByRole("button", { name: "Categories", exact: true }).click();
+			await expect(sheet.locator(".list .row", { hasText: SCRATCH_RENAMED_CAT })).toContainText("1 exercise");
+
+			// Deleting is the step that sounds worse than it is: the copy has to say where
+			// the exercise goes, because the answer is not "nowhere".
+			await page.getByRole("button", { name: `Delete ${SCRATCH_RENAMED_CAT}`, exact: true }).click();
+			const confirm = page.getByRole("alertdialog");
+			await expect(confirm).toContainText(`Delete ${SCRATCH_RENAMED_CAT}?`);
+			await expect(confirm).toContainText("Its 1 exercise moves to Uncategorised");
+			await confirm.getByTestId("confirm-yes").click();
+			await expect(sheet.locator(".list .row", { hasText: SCRATCH_RENAMED_CAT })).toHaveCount(0);
+			expect(await list()).not.toContain(SCRATCH_RENAMED_CAT);
+
+			// The exercise survives the move, and the manager does not reopen on the chip it
+			// just removed.
+			await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
+			await expect(page.locator(".chips button.chip", { hasText: SCRATCH_RENAMED_CAT })).toHaveCount(0);
+			await expect(page.locator(".table .row", { hasText: SCRATCH_EXERCISE })).toBeVisible();
+		} finally {
+			await wipeDay(scratchDay);
+			if (exerciseId) await dropExercise(exerciseId);
+			await dropCategory(SCRATCH_CATEGORY);
+			await dropCategory(SCRATCH_RENAMED_CAT);
+			await pruneUncategorised(!bucketBefore);
+		}
+	});
+
+	test("editor and category sheet at 390, 900 and 1440", async ({ page }) => {
+		// Nothing here saves, so the imported library is the model and the user's data is
+		// left exactly as it was found.
+		const shots = async (width) => {
+			await page.setViewportSize({ width, height: 900 });
+			await page.goto(BASE_URL);
+			const nav = page.getByText("Workout", { exact: true });
+			for (let i = 0; i < (await nav.count()); i++) {
+				if (await nav.nth(i).isVisible()) {
+					await nav.nth(i).click();
+					break;
+				}
+			}
+			await page.locator(".seg-btn", { hasText: "Exercises" }).first().click();
+			await page.locator(".table .row").first().click();
+			await page.getByRole("button", { name: "Edit", exact: true }).click();
+			await expect(page.getByRole("dialog", { name: "Edit exercise" })).toBeVisible();
+			await page.screenshot({ path: `/tmp/editor-${width}.png` });
+			await page.getByRole("button", { name: "Cancel", exact: true }).click();
+			return page;
+		};
+
+		await shots(390);
+		await shots(900);
+		await shots(1440);
+
+		for (const width of [390, 1440]) {
+			await page.setViewportSize({ width, height: 900 });
+			await page.goto(BASE_URL);
+			const nav = page.getByText("Workout", { exact: true });
+			for (let i = 0; i < (await nav.count()); i++) {
+				if (await nav.nth(i).isVisible()) {
+					await nav.nth(i).click();
+					break;
+				}
+			}
+			await page.locator(".seg-btn", { hasText: "Exercises" }).first().click();
+			await page.getByRole("button", { name: "Categories", exact: true }).click();
+			await expect(page.getByRole("dialog", { name: "Categories" })).toBeVisible();
+			await page.screenshot({ path: `/tmp/categories-${width}.png` });
 		}
 	});
 });

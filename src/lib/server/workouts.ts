@@ -161,6 +161,10 @@ export function addExercise(userId, { name, categoryId, kind, notes, weightIncre
 		).lastInsertRowid;
 }
 
+// NOTE the plain-assignment columns (category_id, notes, weight_increment,
+// default_rest_seconds) clear a field the caller leaves out, unlike the COALESCE ones.
+// Kept that way deliberately: "unset" and "empty" are different answers, so a caller has
+// to send the whole row — which every caller in the app does, having just read it back.
 export function updateExercise(userId, id, fields) {
 	const db = getDb();
 	db.prepare(
@@ -181,7 +185,7 @@ export function updateExercise(userId, id, fields) {
 		fields.notes === undefined ? null : fields.notes,
 		fields.weightIncrement === undefined ? null : fields.weightIncrement,
 		fields.defaultRestSeconds === undefined ? null : fields.defaultRestSeconds,
-		fields.isFavourite ?? null,
+		fields.isFavourite === undefined ? null : fields.isFavourite ? 1 : 0,
 		fields.orderIndex ?? null,
 		id,
 		userId,
