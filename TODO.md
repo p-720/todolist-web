@@ -359,13 +359,17 @@ breakdown, rep-max grid. What the tab still cannot do is in *Follow-ups from usi
 
 ### Next (user-picked after M3)
 
-- [ ] 1. Plan editor — `PATCH`/`DELETE /templates/:id` (whole-structure replace in one
-      transaction; hard delete, a plan has no history), a sheet to rename / add / remove /
-      reorder exercises and blocks, and the plan's **own blocks carried through apply** (the
-      day-add endpoint has to accept a target block that may not exist yet). Plans are
-      immutable today: `templates` had no `PATCH`/`DELETE` at all, only `/apply`.
-- [ ] 2. Workout settings screen — global rest default / auto-start / sound / vibrate / weight
-      increment / mark-complete are seeded by the import and nothing in the UI can change them.
+- [x] 1. Plan editor — `2691500`. `PATCH`/`DELETE /templates/:id`, editor sheet, blocks carried
+      through apply. Saves replace the whole structure because a plan's block has no identity the
+      client can see (`template_groups.id` is a row id nothing on screen holds).
+      — the DDL's `ON DELETE CASCADE` is **dead code**: no `PRAGMA foreign_keys = ON` is ever
+        issued, so nothing in this schema is enforced. Worth a look before it bites a join.
+      — A block's identity on a day is its **name**, so two plans both containing "Superset 1"
+        stamp onto the same block. Fine for the imported data, ambiguous once blocks are named.
+- [ ] 2. Workout settings screen — global rest default / auto-start / sound / vibrate /
+      mark-complete are seeded by the import and nothing in the UI can change them.
+      `weight_increment` (global *and* per-exercise) and `track_prs` are read by nothing — do not
+      ship a control for a setting that does nothing.
 - [ ] 3. Multi-device sync — no workout code ever sends `workouts:update`, so a phone-logged set
       does not appear in an open browser tab until that tab refocuses.
 - [ ] 4. Unarchive endpoint + "show all exercises", so the 89 never-trained exercises are
