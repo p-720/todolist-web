@@ -362,3 +362,10 @@ scale, tap targets ≥44px, hover/press feedback on every control, no filler cop
       because the hook a component owned died with it while the countdown went on.
       — `.rail-block { display: flex }` inside the 900px media query beat the base
         `.rail-rest { display: none }` by source order, so the countdown showed twice.
+- [x] 8. Adding an exercise stamps in the sets from its last session as editable rows,
+      instead of showing "last 12 Nov: 4×10 4×11 …" to copy by eye. The copies come in
+      unticked. Only a fresh add copies — `sessionExerciseFor` is idempotent, so a second
+      tap on the same exercise would otherwise double its rows.
+- [x] 9. Deletes ask through `ConfirmDialog.svelte` rather than the browser's `confirm()`.
+      Six other call sites in the app still use the native one (`+page.svelte`,
+      `HabitList`, `GoalsView`, calendar) — same swap when someone wants it.
