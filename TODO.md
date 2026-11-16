@@ -382,8 +382,29 @@ breakdown, rep-max grid. What the tab still cannot do is in *Follow-ups from usi
       — `ws-server.js` still echoes to the sender. It should gain an additive
         `broadcastToUser(..., { exceptSocket })` and `clientId` should stop being a client-side
         `Math.random()` — decide with the Android app in view, not as a bare edit.
-- [ ] 4. Unarchive endpoint + "show all exercises", so the 89 never-trained exercises are
-      reachable and hard Delete stops being dead code.
+- [x] 4. Library scope + unarchive — `0335044`. Trained / All / Archived, `action:"unarchive"`,
+      and Delete stops being dead code. `includeArchived` ("also include") could not say "only
+      archived" and had no caller at all; `archivedOnly` is its sibling, not an overload.
+      — the counts line counts the **whole library** deliberately: a number that follows the last
+        chip tapped is a number you can't trust.
+      — library truth: 114 defined, 29 trained, 85 never trained (the 104/25 figures quoted
+        earlier were stale).
+
+### Also worth doing, in rough order of "it bites you first"
+
+- [ ] A. Production smoke test. Everything so far has been verified against **vite dev**; the
+      shippable shape is `npm run build` + `node server.js` (adapter-node) with the websocket
+      mounted by the server rather than proxied by vite. Run the whole suite against that.
+- [ ] B. Dead-data sweep. Read by nothing: `workout_weight_increment`, `workout_track_prs`,
+      `workout_week_start` (not even in the API), `exercises.kind`, `session_templates.routine_id
+      / weekday / archived_at`, the whole `routines` table (2 rows, no children table).
+      Plus: **no `PRAGMA foreign_keys = ON` is ever issued**, so every `ON DELETE CASCADE` in the
+      DDL is decoration. Decide whether to enable it (audit for existing orphans first) or stop
+      pretending in the schema.
+- [ ] C. Design pass over all five tabs at 360/390/768/900/1440 against the design bar.
+- [ ] D. Native Android workout support (`/mnt/new/todolist-android`, Kotlin, separate repo) —
+      it has **zero** workout code, so a phone can't yet produce the events the sync above carries.
+      The phone's browser gets the PWA today; that's the cheap path to logging in the gym.
 
 ### Follow-ups from using it (2026-11-15)
 
