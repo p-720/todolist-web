@@ -2,6 +2,7 @@
   import { createEventDispatcher } from 'svelte';
   import { base } from '$app/paths';
   import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+  import { notifyWorkoutsChanged } from '$lib/stores/sync.js';
 
   export let categories = [];
 
@@ -60,6 +61,9 @@
         return false;
       }
       dispatch('changed');
+      // Every write in this sheet comes through here, so no add / rename / delete path can
+      // forget to tell the other devices.
+      notifyWorkoutsChanged();
       return true;
     } catch (e) {
       error = 'Could not reach the server.';

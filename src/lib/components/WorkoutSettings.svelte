@@ -1,6 +1,7 @@
 <script>
   import { createEventDispatcher } from 'svelte';
   import { base } from '$app/paths';
+  import { notifyWorkoutsChanged } from '$lib/stores/sync.js';
 
   // Seeded from the day view's own copy of GET /api/workout/settings rather than fetched
   // again: this sheet is opened from the view that already holds those rows, and a second
@@ -48,6 +49,7 @@
         return;
       }
       dispatch('saved', data);
+      notifyWorkoutsChanged();
       dispatch('close');
     } catch {
       error = 'Could not reach the server.';

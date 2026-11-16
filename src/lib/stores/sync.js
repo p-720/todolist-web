@@ -66,7 +66,7 @@ function connect() {
 		try {
 			const msg = JSON.parse(event.data);
 			if (msg.clientId === CLIENT_ID) return; // Ignore own echo
-			handleMessage(msg);
+			handleMessage(msg, { remote: true });
 		} catch (e) {
 			console.error("WS message error:", e);
 		}
@@ -97,7 +97,11 @@ export function reconnect() {
 	connect();
 }
 
-function handleMessage(msg) {
+// `send()` runs this locally before the socket ever sees the message, so the tab that
+// just made a change receives its own event. Habits/goals live with that (a refetch
+// there costs nothing); workout rows are the first screen where it costs the user
+// something, so the local copy is tagged and screens ask `isRemoteWorkoutSync`.
+function handleMessage(msg, { remote = false } = {}) {
 	switch (msg.type) {
 		case "timer:sync":
 		case "timer:update":
@@ -119,7 +123,13 @@ function handleMessage(msg) {
 			window.dispatchEvent(new CustomEvent("sync:goals"));
 			break;
 		case "workouts:update":
-			window.dispatchEvent(new CustomEvent("sync:workouts", { detail: msg.data }));
+			// Detail is workout-only: every other feature still receives exactly what it
+			// used to, which is what keeps habits and goals unaffected by this rule.
+			window.dispatchEvent(
+				new CustomEvent("sync:workouts", {
+					detail: { remote, clientId: msg.clientId ?? null },
+				}),
+			);
 			break;
 		case "quote:update":
 			window.dispatchEvent(new CustomEvent("sync:quote"));
@@ -130,7 +140,30 @@ function handleMessage(msg) {
 export function send(msg) {
 	// Dispatch locally first so the current tab reacts
 	handleMessage(msg);
-	if (ws?.readyState === WebSocket.OPEN) {
+	const open = ws?.readyState === WebSocket.OPEN;
+	if (open) {
 		ws.send(JSON.stringify({ ...msg, clientId: CLIENT_ID }));
 	}
+	// False means the row landed but no other device heard about it — the seam callers
+	// are allowed to show. Additive: nothing could read this return value before.
+	return open;
+}
+
+/**
+ * Call after every workout write. One name on purpose: a mutation that forgets it is
+ * invisible to the user's other devices, and that is the bug this exists to prevent.
+ * The sending tab never hears it back as remote, so this never refetches its own work.
+ * Returns false when the socket was down.
+ */
+export function notifyWorkoutsChanged() {
+	return send({ type: "workouts:update" });
+}
+
+/**
+ * Whether a `sync:workouts` event means "someone else changed the data, repaint".
+ * Our own `send()` marks its local dispatch remote:false. A bare event — layout's
+ * visibilitychange ping — predates this rule and still means refresh.
+ */
+export function isRemoteWorkoutSync(detail) {
+	return detail?.remote !== false;
 }

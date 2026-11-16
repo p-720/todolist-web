@@ -3,6 +3,7 @@
   import dayjs from 'dayjs';
   import { base } from '$app/paths';
   import { restActive, restProgress, configureRest, startRest, stopRest } from '$lib/stores/rest.js';
+  import { notifyWorkoutsChanged, isRemoteWorkoutSync } from '$lib/stores/sync.js';
   import { bestRepsForWeight } from '$lib/workout-math.js';
   import RestTimerCard from '$lib/components/RestTimerCard.svelte';
   import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
@@ -64,6 +65,26 @@
     return data;
   }
 
+  // Every workout write ends here. The row is already saved by the time this runs, so a
+  // dead socket is a "your other devices will not see this yet" seam, not a failure.
+  function broadcast() {
+    if (!notifyWorkoutsChanged()) say('Saved here, but not live on your other devices.', 'warn');
+  }
+
+  // The three reorder calls and the block rename are the same shape: flash on failure,
+  // tell the other devices on success, then repaint from the server. Spelled once so a
+  // write cannot half-do it.
+  async function patch(url, body, fail) {
+    try {
+      await send('PATCH', url, body);
+    } catch {
+      say(fail, 'warn');
+      return;
+    }
+    broadcast();
+    await loadDay();
+  }
+
   // Generation guard: switching days fast (or a reload racing a mutation's own reload)
   // would otherwise let an older GET land last and repaint rows that are already deleted.
   let loadSeq = 0;
@@ -104,6 +125,53 @@
     rowDraft = rows;
   }
 
+  // --- another device's change ------------------------------------------------
+  // The day view is the one screen where a refetch costs the user digits: every logged
+  // set is a live input. So a remote change waits for the focused field to be left, and a
+  // burst (a phone logging five sets back to back) collapses to one repaint. loadDay's
+  // generation guard is what stops a late answer painting over a day you have left.
+  let remoteQueued = false;
+  let remoteTimer = null;
+  const REMOTE_QUIET = 400;
+
+  // Any text field counts, not just the set rows: the picker's search box, the block
+  // rename and the plan-name box are all things a rebuild would wipe.
+  function typingInView() {
+    const el = document.activeElement;
+    if (!el || el === document.body) return false;
+    if (el.tagName === 'TEXTAREA') return true;
+    return el.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'submit', 'reset'].includes(el.type);
+  }
+
+  function flushRemote() {
+    clearTimeout(remoteTimer);
+    remoteTimer = null;
+    if (!remoteQueued) return;
+    // Mid-typing: the timer or a focusout just tried too early, so stay queued and let
+    // the next blur take it rather than dropping the refresh.
+    if (typingInView()) return;
+    remoteQueued = false;
+    loadDay();
+    // Rest length and the two switches are per-user rows like the sets are, so they drift
+    // the same way; the day's ⏱ chips read them straight off `settings`.
+    getJson('settings').then(
+      (fresh) => {
+        settings = fresh;
+        configureRest({ duration: settings.restSeconds, sound: settings.restSound, vibrate: settings.restVibrate });
+      },
+      () => {},
+    );
+  }
+
+  function onRemoteWorkouts(e) {
+    // Our own write is already on screen. Refetching it is exactly how a self-echo
+    // rebuilds the rows under someone who is typing in them.
+    if (!isRemoteWorkoutSync(e.detail)) return;
+    remoteQueued = true;
+    clearTimeout(remoteTimer);
+    remoteTimer = setTimeout(flushRemote, REMOTE_QUIET);
+  }
+
   async function addSet(ex) {
     const values = draft[ex.id] || { weight: 0, reps: 0 };
     const weight = Number(values.weight);
@@ -129,6 +197,7 @@
       draft = { ...draft, [ex.id]: { weight, reps } };
       day.exercises = [...day.exercises];
       day = { ...day };
+      broadcast();
       if (res.prLabel) say(res.prLabel);
       // "I logged it" is not "the set is done" when you log ahead of yourself: the
       // auto-start switch decides whether a log is what arms the break.
@@ -161,6 +230,7 @@
       set.reps = res.set.reps;
       set.isComplete = !!res.set.is_complete;
       day = { ...day };
+      broadcast();
     } catch {
       say('Could not save that set.', 'warn');
       rowDraft = { ...rowDraft, [set.id]: { weight: String(set.weight), reps: String(set.reps) } };
@@ -173,6 +243,7 @@
       await send('PATCH', `sets/${set.id}`, { isComplete: next });
       set.isComplete = next;
       day = { ...day };
+      broadcast();
       // Ticking a set IS finishing it, so the break is the whole reason the tick exists:
       // ticking again (un-ticking a mistake, then the real thing) has to restart the clock.
       if (next && settings.restAutoStart) restFor(ex);
@@ -184,6 +255,7 @@
   async function deleteSet(set) {
     try {
       await send('DELETE', `sets/${set.id}`);
+      broadcast();
       await loadDay();
     } catch (e) {
       say('Could not delete that set.', 'warn');
@@ -191,13 +263,11 @@
   }
 
   async function moveSet(set, direction) {
-    await send('PATCH', `sets/${set.id}`, { action: 'move', direction }).catch(() => say('Could not reorder that set.', 'warn'));
-    await loadDay();
+    await patch(`sets/${set.id}`, { action: 'move', direction }, 'Could not reorder that set.');
   }
 
   async function moveExercise(ex, direction) {
-    await send('PATCH', `day/exercises/${ex.id}`, { direction }).catch(() => say('Could not reorder that exercise.', 'warn'));
-    await loadDay();
+    await patch(`day/exercises/${ex.id}`, { direction }, 'Could not reorder that exercise.');
   }
 
   async function removeExercise(ex) {
@@ -217,6 +287,7 @@
   async function dropExercise(ex) {
     try {
       await send('DELETE', `day/exercises/${ex.id}`);
+      broadcast();
       // Drop the draft row only once the reload has dropped the exercise: the prefill
       // inputs bind `draft[ex.id].weight` directly, so a render between the two would
       // read .weight off undefined and take the whole day view down with it.
@@ -233,6 +304,7 @@
   async function addSuperset() {
     try {
       await send('POST', 'day/groups', { date, name: `Superset ${(day.groups.length || 0) + 1}` });
+      broadcast();
       await loadDay();
     } catch (e) {
       say('Could not add a superset.', 'warn');
@@ -248,13 +320,11 @@
     renaming = null;
     const name = renameDraft.trim();
     if (!name || name === group.name) return;
-    await send('PATCH', `day/groups/${group.id}`, { name }).catch(() => say('Could not rename that block.', 'warn'));
-    await loadDay();
+    await patch(`day/groups/${group.id}`, { name }, 'Could not rename that block.');
   }
 
   async function moveGroup(group, direction) {
-    await send('PATCH', `day/groups/${group.id}`, { direction }).catch(() => say('Could not reorder that block.', 'warn'));
-    await loadDay();
+    await patch(`day/groups/${group.id}`, { direction }, 'Could not reorder that block.');
   }
 
   async function removeGroup(group) {
@@ -265,6 +335,7 @@
       run: async () => {
         try {
           await send('DELETE', `day/groups/${group.id}`);
+          broadcast();
           await loadDay();
         } catch (e) {
           say('Could not delete that block.', 'warn');
@@ -305,6 +376,7 @@
     try {
       await send('POST', 'day/exercises', { date, exerciseId: ex.id, groupId: picker.groupId });
       picker.open = false;
+      broadcast();
       await loadDay();
     } catch (e) {
       say('Could not add that exercise.', 'warn');
@@ -370,6 +442,7 @@
       // The plan's block travels with the exercise, and the day reuses a block of that name
       // or makes one - so a plan ticked in from nothing reproduces its own shape.
       await send('POST', 'day/exercises', { date, exerciseId: ex.id, group: ex.block });
+      broadcast();
       await loadDay();
     } catch {
       say(`Could not add ${ex.name}.`, 'warn');
@@ -384,6 +457,7 @@
     }
     try {
       const res = await send('POST', 'templates', { date, name: planName || undefined });
+      broadcast();
       planSaving = false;
       planName = '';
       say(`Saved as "${res.name}"`);
@@ -475,12 +549,21 @@
     // Only the length and the two switches are pushed up. The expiry sound and buzz are
     // registered once by the page, because the countdown outlives this component.
     configureRest({ duration: settings.restSeconds, sound: settings.restSound, vibrate: settings.restVibrate });
+
+    // The day tab does its own remote refresh because this component is what owns the
+    // drafts, the live inputs and the generation guard. WorkoutView deliberately leaves
+    // the day tab alone rather than firing a reload it cannot defer.
+    window.addEventListener('sync:workouts', onRemoteWorkouts);
+    document.addEventListener('focusout', flushRemote);
   });
 
   onDestroy(() => {
     // Deliberately not stopping the rest: switching tabs mid-break is normal, and the
     // clock now lives in a store so the bar and the rail can keep showing it.
     clearTimeout(searchTimer);
+    clearTimeout(remoteTimer);
+    window.removeEventListener('sync:workouts', onRemoteWorkouts);
+    document.removeEventListener('focusout', flushRemote);
   });
 </script>
 

@@ -16,6 +16,9 @@ const TEST_USER = process.env.POMOTASK_TEST_USER || "p720";
 /** Rows the spec writes, torn down by name so a failed run cannot pollute history. */
 const SCRATCH_EXERCISE = "Zz Spec Scratch Curl";
 const SCRATCH_RENAMED = "Zz Spec Renamed Curl";
+// Its own name for the multi-device tests: two sockets of one user writing the same
+// exercise is hard enough to debug without it doubling up as another test's subject.
+const SCRATCH_SYNC = "Zz Spec Sync Curl";
 const SCRATCH_CATEGORY = "Zz Spec Scratch Category";
 const SCRATCH_RENAMED_CAT = "Zz Spec Renamed Category";
 
@@ -1901,5 +1904,222 @@ test.describe("Workout tab", () => {
 		// next test a scrim over its clicks.
 		await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
 		await expect(settingsSheet(page)).toHaveCount(0);
+	});
+});
+
+// --- multi-device sync -------------------------------------------------------
+
+// The Android app lives in another repo, so "the phone" here is what the phone is from
+// the server's point of view: one more authenticated socket for the same user, sending the
+// same bare `workouts:update` the app sends, with no clientId and no browser attached.
+async function phoneSocket() {
+	const { default: WebSocket } = await import("ws");
+	const jwt = await mintToken();
+	const ws = new WebSocket(`${BASE_URL.replace(/^http/, "ws")}/ws?token=${jwt}`);
+	await new Promise((resolve, reject) => {
+		ws.on("open", resolve);
+		ws.on("error", reject);
+	});
+	return ws;
+}
+
+// A second device for the same user: its own context (its own websocket), signed in the
+// same way as every other test here, landed on `date` and proved to be standing there.
+async function openSignedInTab(browser, request, date) {
+	const context = await browser.newContext();
+	const page = await context.newPage();
+	await signIn(page, request);
+	await openDay(page, date);
+	return { context, page };
+}
+
+// Only the day's own data: any GET here can rebuild the rows under someone typing in them.
+const DAY_GET = /\/api\/workout\/(day\?|stats\?type=)/;
+
+const dayGets = (page) => {
+	let count = 0;
+	page.on("request", (r) => {
+		if (DAY_GET.test(r.url())) count++;
+	});
+	return () => count;
+};
+
+// Any logged set of this exercise has to be gone before the exercise itself can be, so
+// dropExercise does the sets, the day, and the row, whichever order the run left them in.
+async function dropSyncExercise(request, exerciseId, date) {
+	await dropExercise(exerciseId);
+	await wipeDay(date);
+}
+
+test.describe("Workout sync across devices", () => {
+	test("a set logged in one tab shows up in the other, and so does its deletion", async ({ browser, request }) => {
+		const scratch = localDate(1);
+		await wipeDay(scratch);
+		const headers = { Authorization: `Bearer ${await mintToken()}` };
+		const tabs = [];
+		let exerciseId = null;
+		let bLoads = 0;
+		try {
+			exerciseId = await mintExercise(request, SCRATCH_SYNC);
+			await request.post(api("day/exercises"), { headers, data: { date: scratch, exerciseId } });
+
+			const a = await openSignedInTab(browser, request, scratch);
+			const b = await openSignedInTab(browser, request, scratch);
+			tabs.push(a, b);
+			// Attached after both tabs loaded: anything counted here is a full document
+			// reload, which is exactly what live sync is supposed to avoid.
+			b.page.on("load", () => bLoads++);
+
+			await expect(a.page.locator(".set-row")).toHaveCount(0);
+			await expect(b.page.locator(".set-row")).toHaveCount(0);
+
+			const entry = a.page.locator(".ex").first().locator(".entry");
+			await entry.locator(".num").first().fill("21.5");
+			await entry.locator(".num").nth(1).fill("8");
+			await a.page.locator(".ex").first().locator(".log").click();
+
+			await expect(a.page.locator(".set-row")).toHaveCount(1);
+			// B never touched: it heard about this over the socket and repainted.
+			await expect(b.page.locator(".set-row")).toHaveCount(1);
+			await expect(b.page.locator(".set-row").first().locator("input").first()).toHaveValue("21.5");
+			await expect(b.page.locator(".set-row").first().locator("input").nth(1)).toHaveValue("8");
+
+			await a.page.screenshot({ path: "/tmp/sync-day-a.png" });
+			await b.page.screenshot({ path: "/tmp/sync-day-b.png" });
+
+			await a.page.locator(".set-row").first().getByLabel("Delete set").click();
+			await expect(a.page.locator(".set-row")).toHaveCount(0);
+			await expect(b.page.locator(".set-row")).toHaveCount(0);
+
+			expect(bLoads).toBe(0);
+		} finally {
+			for (const tab of tabs) await tab.context.close();
+			if (exerciseId) await dropSyncExercise(request, exerciseId, scratch);
+		}
+	});
+
+	test("a phone-shaped client repaints both open tabs, and a burst repaints once", async ({ browser, request }) => {
+		const scratch = localDate(1);
+		await wipeDay(scratch);
+		const headers = { Authorization: `Bearer ${await mintToken()}` };
+		const tabs = [];
+		let exerciseId = null;
+		let phone = null;
+		try {
+			exerciseId = await mintExercise(request, SCRATCH_SYNC);
+			await request.post(api("day/exercises"), { headers, data: { date: scratch, exerciseId } });
+
+			const a = await openSignedInTab(browser, request, scratch);
+			const b = await openSignedInTab(browser, request, scratch);
+			tabs.push(a, b);
+
+			phone = await phoneSocket();
+			await request.post(api("sets"), { headers, data: { exerciseId, date: scratch, weight: 40, reps: 5 } });
+			phone.send(JSON.stringify({ type: "workouts:update" }));
+
+			await expect(a.page.locator(".set-row")).toHaveCount(1);
+			await expect(b.page.locator(".set-row")).toHaveCount(1);
+			await expect(b.page.locator(".set-row").first().locator("input").first()).toHaveValue("40");
+
+			// Four more sets, four messages, back to back: the tabs are allowed to coalesce
+			// that into one repaint, and a per-message repaint would show up here as 4 GETs.
+			const counted = dayGets(b.page);
+			for (const [weight, reps] of [[41, 5], [42, 5], [43, 5], [44, 5]]) {
+				await request.post(api("sets"), { headers, data: { exerciseId, date: scratch, weight, reps } });
+			}
+			for (let i = 0; i < 4; i++) phone.send(JSON.stringify({ type: "workouts:update" }));
+
+			await expect(b.page.locator(".set-row")).toHaveCount(5);
+			await expect(a.page.locator(".set-row")).toHaveCount(5);
+			// Let the debounce window close before judging how many repaints it took.
+			await b.page.waitForTimeout(900);
+			expect(counted()).toBe(1);
+		} finally {
+			if (phone) phone.close();
+			for (const tab of tabs) await tab.context.close();
+			if (exerciseId) await dropSyncExercise(request, exerciseId, scratch);
+		}
+	});
+
+	test("logging a set in this tab does not refetch this tab's day", async ({ browser, request }) => {
+		const scratch = localDate(1);
+		await wipeDay(scratch);
+		const headers = { Authorization: `Bearer ${await mintToken()}` };
+		const tabs = [];
+		let exerciseId = null;
+		try {
+			exerciseId = await mintExercise(request, SCRATCH_SYNC);
+			await request.post(api("day/exercises"), { headers, data: { date: scratch, exerciseId } });
+
+			const a = await openSignedInTab(browser, request, scratch);
+			// A second socket, so the server's echo to the sender really is on the wire and
+			// "ignoring it" is a decision being tested rather than a missing connection.
+			const b = await openSignedInTab(browser, request, scratch);
+			tabs.push(a, b);
+
+			const counted = dayGets(a.page);
+			const entry = a.page.locator(".ex").first().locator(".entry");
+			for (const [weight, reps] of [[21, 8], [22, 6]]) {
+				await entry.locator(".num").first().fill(String(weight));
+				await entry.locator(".num").nth(1).fill(String(reps));
+				await a.page.locator(".ex").first().locator(".log").click();
+			}
+
+			await expect(a.page.locator(".set-row")).toHaveCount(2);
+			await expect(b.page.locator(".set-row")).toHaveCount(2);
+			// The logging tab already has the rows: this tab refetching its own day is how
+			// a self-echo steals focus, so the right answer here is not "few", it is none.
+			expect(counted()).toBe(0);
+		} finally {
+			for (const tab of tabs) await tab.context.close();
+			if (exerciseId) await dropSyncExercise(request, exerciseId, scratch);
+		}
+	});
+
+	test("a remote log does not steal the field the user is typing in", async ({ browser, request }) => {
+		const scratch = localDate(1);
+		await wipeDay(scratch);
+		const headers = { Authorization: `Bearer ${await mintToken()}` };
+		const tabs = [];
+		let exerciseId = null;
+		try {
+			exerciseId = await mintExercise(request, SCRATCH_SYNC);
+			await request.post(api("day/exercises"), { headers, data: { date: scratch, exerciseId } });
+			await request.post(api("sets"), { headers, data: { exerciseId, date: scratch, weight: 20, reps: 10 } });
+
+			const a = await openSignedInTab(browser, request, scratch);
+			const b = await openSignedInTab(browser, request, scratch);
+			tabs.push(a, b);
+
+			const box = b.page.locator(".set-row").first().locator("input").first();
+			await box.click({ clickCount: 3 });
+			await box.pressSequentially("33", { delay: 40 });
+			await expect(box).toHaveValue("33");
+
+			const entry = a.page.locator(".ex").first().locator(".entry");
+			await entry.locator(".num").first().fill("40");
+			await entry.locator(".num").nth(1).fill("5");
+			await a.page.locator(".ex").first().locator(".log").click();
+			await expect(a.page.locator(".set-row")).toHaveCount(2);
+
+			// Read from the API, not the screen: this proves the remote set is on the server
+			// and the message has been sitting in B's debounce window, while B still refuses
+			// to rebuild the rows under the cursor.
+			await expect.poll(async () => (await (await request.get(api(`day?date=${scratch}`), { headers })).json()).exercises[0].sets.length).toBe(2);
+			await b.page.waitForTimeout(900);
+			await expect(box).toHaveValue("33");
+			expect(await b.page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("Set 1 weight");
+			await expect(b.page.locator(".set-row")).toHaveCount(1);
+
+			// Leaving the field is the signal that a refresh is safe. The commit the blur
+			// itself triggers (33 kg) is what the row keeps showing, and the remote row lands
+			// next to it.
+			await box.blur();
+			await expect(b.page.locator(".set-row")).toHaveCount(2);
+			await expect(b.page.locator(".set-row").nth(1).locator("input").first()).toHaveValue("40");
+		} finally {
+			for (const tab of tabs) await tab.context.close();
+			if (exerciseId) await dropSyncExercise(request, exerciseId, scratch);
+		}
 	});
 });

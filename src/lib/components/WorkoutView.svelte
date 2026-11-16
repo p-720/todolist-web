@@ -9,6 +9,7 @@
   import ExerciseEditor from '$lib/components/ExerciseEditor.svelte';
   import CategoryManager from '$lib/components/CategoryManager.svelte';
   import { grouped, kg } from '$lib/format.js';
+  import { isRemoteWorkoutSync } from '$lib/stores/sync.js';
 
   let loading = true;
   let error = '';
@@ -327,10 +328,30 @@
   $: ladderRows = (overview?.repMax.rows ?? []).slice(0, LADDER_CAP);
   $: ladderCapped = (overview?.repMax.maxReps ?? 0) > LADDER_CAP;
 
-  function onSync() {
-    loadAll();
-    reloadExercise();
+  // Three things raise sync:workouts: this tab's own write (already on screen, and
+  // sync.js's predicate filters it out), another device's write, and layout's tab-return
+  // ping. A remote write refreshes only what this screen is showing — the Day tab owns its
+  // own reload because only it can defer one past a focused input. The tab-return ping is
+  // still "you may have been away": it refetches the lot, as it always did. A burst is
+  // one repaint, not one per message.
+  let syncTimer = null;
+  const SYNC_QUIET = 400;
+
+  function onSync(e) {
+    if (!isRemoteWorkoutSync(e.detail)) return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => {
+      if (view === 'day' && e.detail) {
+        // At most the drill-down card, and only if one is open.
+        reloadExercise();
+        return;
+      }
+      loadAll();
+      reloadExercise();
+    }, SYNC_QUIET);
   }
+
+  onDestroy(() => clearTimeout(syncTimer));
 
   onMount(() => {
     dayDate = dayjs().format('YYYY-MM-DD');

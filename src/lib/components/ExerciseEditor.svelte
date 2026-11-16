@@ -2,6 +2,7 @@
   import { createEventDispatcher } from 'svelte';
   import { base } from '$app/paths';
   import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+  import { notifyWorkoutsChanged } from '$lib/stores/sync.js';
 
   // Seeded from the drill-down's own exercise row rather than fetched again: the card is
   // already showing this exercise, and a second source of truth could disagree with it.
@@ -83,6 +84,7 @@
         return;
       }
       dispatch('changed');
+      notifyWorkoutsChanged();
       dispatch('close');
     } catch (e) {
       error = 'Could not reach the server.';
@@ -118,6 +120,7 @@
       }
       // Both take the exercise out of the library, so the caller closes the drill-down
       // too rather than leaving a card open on a row that is not in the list.
+      notifyWorkoutsChanged();
       dispatch('gone');
     } catch (e) {
       error = 'Could not reach the server.';

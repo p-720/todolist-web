@@ -2,6 +2,7 @@
   import { createEventDispatcher, onDestroy } from 'svelte';
   import { base } from '$app/paths';
   import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+  import { notifyWorkoutsChanged } from '$lib/stores/sync.js';
 
   // Seeded from the plan the Plans sheet is already showing rather than fetched again:
   // the sheet read it from the same endpoint a moment ago, and the editor writes the
@@ -203,6 +204,7 @@
       // Reconciled from the server's own answer, not from what we sent: block names the
       // server defaulted and ids it minted should come back, not be invented here.
       dispatch('changed', data.template);
+      notifyWorkoutsChanged();
       dispatch('close');
     } catch {
       error = 'Could not reach the server.';
@@ -222,6 +224,7 @@
         return;
       }
       dispatch('gone', template.id);
+      notifyWorkoutsChanged();
       dispatch('close');
     } catch {
       error = 'Could not reach the server.';
