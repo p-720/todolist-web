@@ -366,10 +366,17 @@ breakdown, rep-max grid. What the tab still cannot do is in *Follow-ups from usi
         issued, so nothing in this schema is enforced. Worth a look before it bites a join.
       — A block's identity on a day is its **name**, so two plans both containing "Superset 1"
         stamp onto the same block. Fine for the imported data, ambiguous once blocks are named.
-- [ ] 2. Workout settings screen — global rest default / auto-start / sound / vibrate /
-      mark-complete are seeded by the import and nothing in the UI can change them.
-      `weight_increment` (global *and* per-exercise) and `track_prs` are read by nothing — do not
-      ship a control for a setting that does nothing.
+- [x] 2. Workout settings sheet — `ec97dc9`. Rest length, sound, vibrate, mark-complete, and
+      `workout_rest_auto_start` wired so it means what it says (it was in the payload and read by
+      nothing). `weight_increment` (global *and* per-exercise) and `track_prs` are still dead data
+      — left in the GET, unwritable, so nobody ships a control that changes nothing.
+      — the rest input has no min/max/step: a native constraint violation blocks form submit
+        silently and turned Save into a dead button. The endpoint's 400 sentence is the validator.
+- [ ] 3. Multi-device sync — no workout code ever sends `workouts:update`, so a phone-logged set
+      does not appear in an open browser tab until that tab refocuses.
+      `send()` dispatches **locally first**, so the naive fix makes a tab refetch the day it just
+      optimistically updated, then the server's echo hands it a second one. Incoming carries
+      `clientId`; the local dispatch carries nothing. `ws-server.js` also echoes to the sender.
 - [ ] 3. Multi-device sync — no workout code ever sends `workouts:update`, so a phone-logged set
       does not appear in an open browser tab until that tab refocuses.
 - [ ] 4. Unarchive endpoint + "show all exercises", so the 89 never-trained exercises are
