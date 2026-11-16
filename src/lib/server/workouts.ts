@@ -158,6 +158,16 @@ export function getExercise(userId, id) {
 		.get(id, userId);
 }
 
+// UNIQUE(user_id, name) is case-sensitive in SQLite, so `Lat pulldown` and `Lat Pulldown`
+// would both land: one exercise, two rows, records split in half - the worst failure a PB
+// tracker can have. Archived rows are searched too; they are hidden but still hold the key.
+export function findExerciseByName(userId, name) {
+	const db = getDb();
+	return db
+		.prepare(`SELECT id, name, archived_at FROM exercises WHERE user_id = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?))`)
+		.get(userId, name);
+}
+
 export function addExercise(userId, { name, categoryId, kind, notes, weightIncrement, defaultRestSeconds }) {
 	const db = getDb();
 	return db

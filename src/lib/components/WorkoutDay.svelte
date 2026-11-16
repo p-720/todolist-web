@@ -12,6 +12,9 @@
 
   export let date;
   export let onOpenExercise = null;
+  // Lets the library re-read a row it has never fetched. The day reloads itself, the
+  // library does not, and this tab's own write never reaches it over the socket.
+  export let onExerciseCreated = null;
 
   let loading = true;
   let error = '';
@@ -23,7 +26,7 @@
   let rowDraft = {};
   let busy = false;
   let flash = null;
-  let picker = { open: false, q: '', results: [], groupId: null, loading: false };
+  let picker = { open: false, q: '', results: [], groupId: null, loading: false, error: '', formError: '', creating: false };
   let plans = { open: false, items: [] };
   // The plan the editor sheet has open, or null. Held as the sheet's own row so the
   // editor seeds from data the list already has.
@@ -61,7 +64,13 @@
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `${method} ${url} → ${res.status}`);
+    if (!res.ok) {
+      // The message is the server's sentence, which is all most callers need. `detail`
+      // carries the rest of the body so a caller can act on a clash, not just quote it.
+      const err = new Error(data.error || `${method} ${url} → ${res.status}`);
+      err.detail = data;
+      throw err;
+    }
     return data;
   }
 
@@ -347,15 +356,28 @@
   // --- exercise picker ------------------------------------------------------
 
   function openPicker(groupId) {
-    picker = { open: true, q: '', results: [], groupId, loading: true, error: '' };
+    picker = { open: true, q: '', results: [], groupId, loading: true, error: '', formError: '', creating: false };
     search('');
   }
+
+  // The name the Create row would offer, and the row that would make it a lie. Matched
+  // case-insensitively because the server's UNIQUE is case-*sensitive*: a name this list
+  // already shows must never be offered a second time under another capitalisation.
+  // Archived rows are invisible here, so only the server can catch those.
+  $: createName = picker.q.trim();
+  $: createClash = createName
+    ? picker.results
+        .concat((day.exercises || []).map((e) => ({ id: e.exercise_id, name: e.name })))
+        .find((e) => e.name.trim().toLowerCase() === createName.toLowerCase()) ?? null
+    : null;
 
   async function search(q) {
     picker.q = q;
     clearTimeout(searchTimer);
     picker.loading = true;
     picker.error = '';
+    // A fresh query is the user's answer to the last one's refusal.
+    picker.formError = '';
     searchTimer = setTimeout(async () => {
       try {
         const all = await getJson(`exercises?includeAll=1&orderBy=recent${q ? `&q=${encodeURIComponent(q)}` : ''}`);
@@ -370,6 +392,31 @@
         picker.loading = false;
       }
     }, 200);
+  }
+
+  // A new exercise takes exactly the path an existing one does: mint the row, then hand
+  // its id to pickExercise, so it lands in whatever block the picker was opened for and
+  // nothing about picking behaves differently for a row that did not exist a second ago.
+  async function createExercise() {
+    if (picker.creating || !createName) return;
+    picker.creating = true;
+    picker.formError = '';
+    let created;
+    try {
+      created = await send('POST', 'exercises', { name: createName });
+    } catch (e) {
+      // Inline, not a flash: the sentence is about the name still sitting in the box.
+      const clash = e.detail?.existing;
+      picker.formError = clash ? `${e.message} — “${clash.name}”${clash.archived ? ' (archived)' : ''}` : e.message;
+      picker.creating = false;
+      return;
+    }
+    picker.creating = false;
+    // The row exists now, so its write gets the same broadcast the day-add below will get.
+    // Debounced on the receiving side, so the second one is not a second reload.
+    broadcast();
+    onExerciseCreated?.(created.id);
+    await pickExercise(created);
   }
 
   async function pickExercise(ex) {
@@ -728,10 +775,19 @@
           <p class="note">Searching…</p>
         {:else if picker.error}
           <p class="note">{picker.error} <button class="mini" on:click={() => search(picker.q)}>Retry</button></p>
-        {:else if !picker.results.length}
-          <p class="note">Nothing to add — every match is already on this day.</p>
         {:else}
+          {#if picker.formError}
+            <p class="form-error">{picker.formError}</p>
+          {/if}
+          {@const offerCreate = createName && !createClash}
           <div class="list">
+            {#if offerCreate}
+              <!-- interpolation, not {@html}: the query is whatever someone typed, quotes included -->
+              <button class="row create" disabled={picker.creating} on:click={createExercise}>
+                <span class="plus">＋</span>
+                <span class="row-name">Create “{createName}”</span>
+              </button>
+            {/if}
             {#each picker.results as ex (ex.id)}
               <button class="row" on:click={() => pickExercise(ex)}>
                 <span class="dot" style="background: {ex.category_color || '#6c7086'}"></span>
@@ -740,6 +796,9 @@
               </button>
             {/each}
           </div>
+          {#if !picker.results.length && !offerCreate}
+            <p class="note">Nothing to add — every match is already on this day.</p>
+          {/if}
         {/if}
       </div>
     </div>
@@ -1255,6 +1314,10 @@
     max-height: 78vh;
     overflow-y: auto;
     padding: 14px;
+    /* The fixed bottom bar paints over the last 64px of anything on screen, so the sheet
+       leaves that band clear itself. Without it a short picker list - one match, or just
+       the Create row - sits under the nav and cannot be tapped at all. */
+    padding-bottom: calc(78px + env(safe-area-inset-bottom, 0px));
   }
 
   .sheet-title {
@@ -1397,6 +1460,31 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* The one picker row that does not come from the server, so it borrows the blue the
+     app uses for "this is the thing you do next" and keeps the dot's 8px so its name
+     lines up with the rows under it. */
+  .row.create {
+    color: #b4befe;
+  }
+
+  .row.create .plus {
+    flex: none;
+    width: 8px;
+    font-size: 12px;
+    text-align: center;
+  }
+
+  .row.create:disabled {
+    opacity: 0.55;
+  }
+
+  /* Inline, not a flash: the refusal is about the name still sitting in the box above. */
+  .form-error {
+    color: #f38ba8;
+    font-size: 12px;
+    margin: 0 0 6px;
+  }
+
   /* Below 1360px the countdown is this sticky bar; from 1360px the page shows it in the
      right sidebar instead, and one rest must not appear twice. */
   .rest-slot {
@@ -1417,6 +1505,8 @@
       margin: 0 auto;
       border-radius: 14px;
       max-height: 70vh;
+      /* no bottom bar above this width, so the reserve goes away with it */
+      padding: 18px;
     }
 
     .scrim {

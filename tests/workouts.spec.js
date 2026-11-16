@@ -322,6 +322,30 @@ function exerciseCountsFromDb() {
 const countsLine = (c) =>
 	`${c.trained} trained · ${c.defined} defined${c.archived ? ` · ${c.archived} archived` : ""}`;
 
+// --- creating an exercise ---------------------------------------------------
+
+// The one thing FitNotes could do and this tab could not: log an exercise nobody in your
+// history has ever done. Everything below is a row these tests minted through the UI.
+const SCRATCH_CREATE_PICKER = "Zz Spec Picker Split Squat";
+const SCRATCH_CREATE_SHEET = "Zz Spec Sheet Row Press";
+const SCRATCH_CREATE_DUP = "Zz Spec Dup";
+const SCRATCH_CREATE_SYNC = "Zz Spec Live Curl";
+const SCRATCH_CREATE_CAT = "Zz Spec Create Category";
+
+// A picker row the server actually returned. `.create` is the offer to mint one, which is
+// offered for any name the list does not already show - so "is this exercise there?" and
+// "is this exercise offered?" have to be different questions.
+const pickerExerciseRow = (page, name) => page.locator(".sheet .row:not(.create)", { hasText: name });
+
+// SQLite's LIKE ignores case for ASCII, so this counts the pair a duplicate would have
+// made ("Zz Spec Dup" and "zz spec dup") rather than one spelling of it.
+function scratchExerciseCount(name) {
+	const db = openDb(true);
+	const n = db.prepare("SELECT COUNT(*) AS n FROM exercises WHERE name LIKE ?").get(`${name}%`).n;
+	db.close();
+	return n;
+}
+
 // --- plans -------------------------------------------------------------------
 
 const SCRATCH_PLAN = "Zz Spec Plan Edit";
@@ -852,8 +876,10 @@ test.describe("Workout tab", () => {
 			const withPlan = await page.locator(".ex").count();
 			await page.getByRole("button", { name: "＋ Exercise" }).click();
 			await page.locator(".sheet .search").fill("Curl");
-			await expect(page.locator(".sheet .row").first()).toBeVisible();
-			await page.locator(".sheet .row").first().click();
+			// `:not(.create)` - the picker now offers a Create row first for a name nobody
+			// has defined yet, and this test wants an exercise that already has history.
+			await expect(page.locator(".sheet .row:not(.create)").first()).toBeVisible();
+			await page.locator(".sheet .row:not(.create)").first().click();
 			await expect.poll(() => page.locator(".ex").count()).toBe(withPlan + 1);
 
 			// The exercise's own ✕, not one of the per-set ✕ that now sit in the rows.
@@ -1042,8 +1068,8 @@ test.describe("Workout tab", () => {
 			const blocks = await page.locator(".block").count();
 			await page.getByRole("button", { name: "＋ Exercise" }).click();
 			await page.locator(".sheet .search").fill("Curl");
-			await expect(page.locator(".sheet .row").first()).toBeVisible();
-			await page.locator(".sheet .row").first().click();
+			await expect(page.locator(".sheet .row:not(.create)").first()).toBeVisible();
+			await page.locator(".sheet .row:not(.create)").first().click();
 			await expect(page.locator(".block")).toHaveCount(blocks);
 			await expect(page.locator(".block").nth(blocks - 1).locator(".ex")).toHaveCount(2);
 		} finally {
@@ -1387,7 +1413,16 @@ test.describe("Workout tab", () => {
 			await openDay(page, localDate(0));
 			await page.getByRole("button", { name: "＋ Exercise" }).click();
 			await page.locator(".sheet .search").fill(SCRATCH_ARCHIVED);
-			await expect(page.locator(".sheet .row", { hasText: SCRATCH_ARCHIVED })).toHaveCount(0);
+			await expect(page.locator(".sheet .row:not(.create)", { hasText: SCRATCH_ARCHIVED })).toHaveCount(0);
+			// The Create row is offered, because the picker cannot see the archived holder of
+			// that name - and the server is the one that knows it, so the tap refuses and
+			// nothing lands. That is the difference between "hidden" and "gone".
+			await expect(page.locator(".sheet .row.create")).toBeVisible();
+			await page.locator(".sheet .row.create").click();
+			await expect(page.locator(".sheet .form-error")).toContainText("already exists");
+			await expect(page.locator(".sheet .form-error")).toContainText("(archived)");
+			await expect(page.locator(".sheet .search")).toHaveValue(SCRATCH_ARCHIVED);
+			await expect(page.locator(".sheet .row:not(.create)", { hasText: SCRATCH_ARCHIVED })).toHaveCount(0);
 
 			await openLibrary(page, "archived");
 			await libRow(page, SCRATCH_ARCHIVED).first().click();
@@ -1402,11 +1437,13 @@ test.describe("Workout tab", () => {
 			expect(exerciseCountsFromDb().archived).toBe(0);
 
 			// And the picker offers it again: without this half, the check above would also
-			// pass on a search box that can find nothing at all.
+			// pass on a search box that can find nothing at all. The name is on screen now, so
+			// Create has to step aside - two offers for one exercise is how duplicates start.
 			await openDay(page, localDate(0));
 			await page.getByRole("button", { name: "＋ Exercise" }).click();
-			await page.locator(".sheet .search").fill(SCRATCH_ARCHIVED);
-			await expect(page.locator(".sheet .row", { hasText: SCRATCH_ARCHIVED }).first()).toBeVisible();
+			await page.locator(".sheet .search").fill(SCRATCH_ARCHIVED.toLowerCase());
+			await expect(page.locator(".sheet .row:not(.create)", { hasText: SCRATCH_ARCHIVED }).first()).toBeVisible();
+			await expect(page.locator(".sheet .row.create")).toHaveCount(0);
 		} finally {
 			await wipeDay(scratch);
 			if (id) await dropExercise(id);
@@ -1440,6 +1477,168 @@ test.describe("Workout tab", () => {
 			// lied and the row is still in the picker.
 			expect((await request.get(api(`exercises/${id}`), { headers })).status()).toBe(404);
 			await expect(page.locator(".lib-counts")).toHaveText(countsLine(exerciseCountsFromDb()));
+		} finally {
+			if (id) await dropExercise(id);
+		}
+	});
+
+	test("the day's picker can create the exercise you just typed, and it takes the same path as any other pick", async ({ page, request }) => {
+		const headers = { Authorization: `Bearer ${await mintToken()}` };
+		const date = localDate(11);
+		const otherDate = localDate(12);
+		await wipeDay(date);
+		await wipeDay(otherDate);
+		let id = null;
+		try {
+			await page.setViewportSize({ width: 390, height: 844 });
+			const before = exerciseCountsFromDb();
+
+			await openDay(page, date);
+			await page.getByRole("button", { name: "＋ Exercise" }).click();
+			await page.locator(".sheet .search").fill(SCRATCH_CREATE_PICKER);
+
+			// The literal query offered as the first row. Until this tap existed, a name
+			// nobody in the history had done meant curling the API.
+			const offer = page.locator(".sheet .row.create");
+			await expect(offer).toBeVisible();
+			await expect(offer).toContainText(SCRATCH_CREATE_PICKER);
+			await page.screenshot({ path: "/tmp/create-picker-390.png" });
+
+			await offer.click();
+			await expect(page.locator(".sheet")).toHaveCount(0);
+			await expect(page.locator(".ex-name", { hasText: SCRATCH_CREATE_PICKER })).toBeVisible();
+
+			// Not a row that only exists in the client: every other caller can see it.
+			const rows = await (await request.get(api("exercises?includeAll=1"), { headers })).json();
+			id = rows.find((r) => r.name === SCRATCH_CREATE_PICKER)?.id ?? null;
+			expect(id).toBeTruthy();
+
+			// Putting it on a day logs no set, so only `defined` may move.
+			const after = exerciseCountsFromDb();
+			expect(after.defined).toBe(before.defined + 1);
+			expect(after.trained).toBe(before.trained);
+
+			// A day that does not already hold it lists it as an ordinary row, with no second
+			// offer for the same name - which is how one exercise becomes two.
+			await openDay(page, otherDate);
+			await page.getByRole("button", { name: "＋ Exercise" }).click();
+			await page.locator(".sheet .search").fill(SCRATCH_CREATE_PICKER);
+			await expect(pickerExerciseRow(page, SCRATCH_CREATE_PICKER).first()).toBeVisible();
+			await expect(page.locator(".sheet .row.create")).toHaveCount(0);
+			await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
+
+			// This tab's library never refetches on a view change, and a write from this tab
+			// never comes back over the socket, so the counts line here is the wiring working.
+			await page.locator(".seg-btn", { hasText: "Exercises" }).first().click();
+			await expect(page.locator(".lib-counts")).toHaveText(countsLine(after));
+			await page.locator(".lib-scope .seg-btn", { hasText: "All" }).click();
+			const row = libRow(page, SCRATCH_CREATE_PICKER).first();
+			await expect(row).toBeVisible();
+			await row.scrollIntoViewIfNeeded();
+			await page.screenshot({ path: "/tmp/lib-with-new-390.png" });
+		} finally {
+			await wipeDay(date);
+			await wipeDay(otherDate);
+			if (id) await dropExercise(id);
+		}
+	});
+
+	test("the library's ＋ Exercise creates a row with its category and notes, and the editor opens on what you typed", async ({ page, request }) => {
+		const headers = { Authorization: `Bearer ${await mintToken()}` };
+		let id = null;
+		try {
+			await page.setViewportSize({ width: 390, height: 844 });
+			const cat = await (await request.post(api("categories"), { headers, data: { name: SCRATCH_CREATE_CAT, color: "#f9e2af" } })).json();
+			expect(cat.id).toBeTruthy();
+			const before = exerciseCountsFromDb();
+
+			await openLibrary(page, "all");
+			await expect(page.locator(".lib-counts")).toHaveText(countsLine(before));
+
+			await page.getByRole("button", { name: "＋ Exercise" }).click();
+			const sheet = page.getByRole("dialog", { name: "New exercise" });
+			await expect(sheet).toBeVisible();
+			await sheet.locator("input").first().fill(SCRATCH_CREATE_SHEET);
+			await sheet.locator("select").selectOption({ label: SCRATCH_CREATE_CAT });
+			await sheet.locator("textarea").fill("keep the elbow under the bar");
+			await sheet.locator('input[placeholder="settings"]').fill("95");
+			await page.screenshot({ path: "/tmp/create-sheet-390.png" });
+			await sheet.getByRole("button", { name: "Create", exact: true }).click();
+			await expect(sheet).toHaveCount(0);
+
+			const rows = await (await request.get(api("exercises?includeAll=1"), { headers })).json();
+			const created = rows.find((r) => r.name === SCRATCH_CREATE_SHEET);
+			id = created?.id ?? null;
+			expect(id).toBeTruthy();
+			expect(created).toMatchObject({
+				category_id: cat.id,
+				notes: "keep the elbow under the bar",
+				default_rest_seconds: 95,
+			});
+
+			// Same tab, no reload: the list it was created from shows it, in the category's
+			// own colour, with the counts line agreeing with the table.
+			const row = libRow(page, SCRATCH_CREATE_SHEET).first();
+			await expect(row).toBeVisible();
+			await expect(row.locator(".dot")).toHaveCSS("background-color", rgbOf(categoryRow(SCRATCH_CREATE_CAT).color));
+			await expect(page.locator(".lib-counts")).toHaveText(countsLine(exerciseCountsFromDb()));
+			await row.scrollIntoViewIfNeeded();
+
+			// and nothing was dropped between the sheet and the row.
+			await row.click();
+			await page.getByRole("button", { name: "Edit", exact: true }).click();
+			const editor = page.getByRole("dialog", { name: "Edit exercise" });
+			await expect(editor.locator("input").first()).toHaveValue(SCRATCH_CREATE_SHEET);
+			await expect(editor.locator("select")).toHaveValue(String(cat.id));
+			await expect(editor.locator("textarea")).toHaveValue("keep the elbow under the bar");
+			await expect(editor.locator('input[placeholder="settings"]')).toHaveValue("95");
+			await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+
+			// Desktop: a centred card in the same shell, without the mobile bottom reserve.
+			await openLibrary(page, "all", { width: 1440, height: 900 });
+			await page.getByRole("button", { name: "＋ Exercise" }).click();
+			await expect(sheet).toBeVisible();
+			await page.screenshot({ path: "/tmp/create-sheet-1440.png" });
+		} finally {
+			if (id) await dropExercise(id);
+			await dropCategory(SCRATCH_CREATE_CAT);
+		}
+	});
+
+	test("a duplicate name is refused whatever case you typed it in, points at the row that exists, and keeps what you typed", async ({ page, request }) => {
+		let id = null;
+		try {
+			await page.setViewportSize({ width: 390, height: 844 });
+			id = await mintExercise(request, SCRATCH_CREATE_DUP);
+
+			await openLibrary(page, "all");
+			await page.getByRole("button", { name: "＋ Exercise" }).click();
+			const sheet = page.getByRole("dialog", { name: "New exercise" });
+			// Different bytes, same exercise: UNIQUE(user_id, name) is case-sensitive in
+			// SQLite, so without the server's own lower() check this lands as a second row.
+			await sheet.locator("input").first().fill(SCRATCH_CREATE_DUP.toLowerCase());
+			await sheet.getByRole("button", { name: "Create", exact: true }).click();
+
+			await expect(sheet).toBeVisible();
+			await expect(sheet.locator(".form-error")).toContainText("already exists");
+			await expect(sheet.locator(".form-error")).toContainText(SCRATCH_CREATE_DUP);
+			// Inline, and it has to keep the text: the name in the box is the thing to fix.
+			await expect(sheet.locator("input").first()).toHaveValue(SCRATCH_CREATE_DUP.toLowerCase());
+			await page.screenshot({ path: "/tmp/create-dup-error-390.png" });
+
+			// One row, under the capitalisation you typed. LIKE is case-insensitive here on
+			// purpose: that is exactly the pair this is proving did not both land.
+			expect(scratchExerciseCount(SCRATCH_CREATE_DUP)).toBe(1);
+			await sheet.getByRole("button", { name: "Cancel", exact: true }).click();
+
+			// The picker cannot offer a second copy of a name its own list is showing, so the
+			// two offers never compete - matched case-insensitively, same as the server.
+			await openDay(page, localDate(0));
+			await page.getByRole("button", { name: "＋ Exercise" }).click();
+			await page.locator(".sheet .search").fill(SCRATCH_CREATE_DUP.toLowerCase());
+			await expect(pickerExerciseRow(page, SCRATCH_CREATE_DUP).first()).toBeVisible();
+			await expect(page.locator(".sheet .row.create")).toHaveCount(0);
+			await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
 		} finally {
 			if (id) await dropExercise(id);
 		}
@@ -2341,6 +2540,51 @@ test.describe("Workout sync across devices", () => {
 			expect(urls.every((u) => u.includes("includeAll=1"))).toBe(true);
 		} finally {
 			if (phone) phone.close();
+			if (id) await dropExercise(id);
+		}
+	});
+
+	// A new exercise is the write with nothing on screen to repaint, so it is the case where
+	// forgetting the broadcast would go unnoticed until the app restarted.
+	test("an exercise created in one tab is on the other tab's day, and in its picker", async ({ browser, request }) => {
+		const date = localDate(2);
+		await wipeDay(date);
+		const tabs = [];
+		let id = null;
+		try {
+			const a = await openSignedInTab(browser, request, date);
+			const b = await openSignedInTab(browser, request, date);
+			tabs.push(a, b);
+			await expect(a.page.locator(".ex")).toHaveCount(0);
+			await expect(b.page.locator(".ex")).toHaveCount(0);
+
+			await a.page.getByRole("button", { name: "＋ Exercise" }).click();
+			await a.page.locator(".sheet .search").fill(SCRATCH_CREATE_SYNC);
+			await expect(a.page.locator(".sheet .row.create")).toBeVisible();
+			await a.page.locator(".sheet .row.create").click();
+			await expect(a.page.locator(".ex-name", { hasText: SCRATCH_CREATE_SYNC })).toBeVisible();
+
+			// B never touched anything: both the new row and the day holding it arrived over
+			// the socket, which is the whole point of the rule this write could have skipped.
+			await expect(b.page.locator(".ex-name", { hasText: SCRATCH_CREATE_SYNC })).toBeVisible();
+
+			const headers = { Authorization: `Bearer ${await mintToken()}` };
+			const rows = await (await request.get(api("exercises?includeAll=1"), { headers })).json();
+			id = rows.find((r) => r.name === SCRATCH_CREATE_SYNC)?.id ?? null;
+			expect(id).toBeTruthy();
+
+			// One day over, where B's day does not already hold it: the picker B opens now was
+			// loaded before this row existed, and lists it anyway - as a row, not an offer.
+			await b.page.locator(".day-head .arrow").nth(1).click();
+			await expect(b.page.locator(".day-head .date")).toContainText(dayjs(localDate(3)).format("D MMM YYYY"));
+			await b.page.getByRole("button", { name: "＋ Exercise" }).click();
+			await b.page.locator(".sheet .search").fill(SCRATCH_CREATE_SYNC);
+			await expect(pickerExerciseRow(b.page, SCRATCH_CREATE_SYNC).first()).toBeVisible();
+			await expect(b.page.locator(".sheet .row.create")).toHaveCount(0);
+		} finally {
+			for (const tab of tabs) await tab.context.close();
+			await wipeDay(date);
+			await wipeDay(localDate(3));
 			if (id) await dropExercise(id);
 		}
 	});

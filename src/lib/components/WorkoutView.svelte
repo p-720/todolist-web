@@ -7,6 +7,7 @@
   import WorkoutRepMaxGrid from '$lib/components/WorkoutRepMaxGrid.svelte';
   import WorkoutDay from '$lib/components/WorkoutDay.svelte';
   import ExerciseEditor from '$lib/components/ExerciseEditor.svelte';
+  import ExerciseCreate from '$lib/components/ExerciseCreate.svelte';
   import CategoryManager from '$lib/components/CategoryManager.svelte';
   import { grouped, kg } from '$lib/format.js';
   import { isRemoteWorkoutSync } from '$lib/stores/sync.js';
@@ -50,6 +51,7 @@
   let overview = null;
   let editorOpen = false;
   let categoriesOpen = false;
+  let createOpen = false;
   let range = 'all';
   let metric = 'maxWeight';
 
@@ -268,6 +270,18 @@
       await reloadExercise();
     } catch (e) {
       error = 'Could not refresh the library.';
+      console.error(e);
+    }
+  }
+
+  // The day's picker can mint a row this tab's library has never fetched, and a write from
+  // this same tab never comes back over the socket, so it has to be asked for directly.
+  // Quiet on purpose: it runs while the user is looking at the day, where the library's
+  // error line would blame a screen they are not on.
+  async function refreshLibrary() {
+    try {
+      exercises = await loadExercises();
+    } catch (e) {
       console.error(e);
     }
   }
@@ -536,7 +550,7 @@
 
     {#if view === 'day'}
       {#if dayDate}
-        <WorkoutDay bind:date={dayDate} onOpenExercise={openExercise} />
+        <WorkoutDay bind:date={dayDate} onOpenExercise={openExercise} onExerciseCreated={refreshLibrary} />
       {/if}
     {:else if view === 'history'}
       <section class="card month">
@@ -689,13 +703,16 @@
     {:else}
       <div class="lib-bar">
         <p class="note lib-counts">{countsLine}</p>
-        <button class="ghost-btn" on:click={() => (categoriesOpen = true)}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M3 5h7l9 9-7 7-9-9V5Z"></path>
-            <path d="M6.5 8.5h.01"></path>
-          </svg>
-          Categories
-        </button>
+        <div class="lib-actions">
+          <button class="ghost-btn" on:click={() => (createOpen = true)}>＋ Exercise</button>
+          <button class="ghost-btn" on:click={() => (categoriesOpen = true)}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 5h7l9 9-7 7-9-9V5Z"></path>
+              <path d="M6.5 8.5h.01"></path>
+            </svg>
+            Categories
+          </button>
+        </div>
       </div>
       <div class="seg lib-scope">
         <button class="seg-btn small" class:active={libraryScope === 'trained'} on:click={() => setScope('trained')}>Trained</button>
@@ -748,6 +765,16 @@
     on:close={() => (editorOpen = false)}
     on:changed={afterWorkoutEdit}
     on:gone={afterExerciseGone}
+  />
+{/if}
+
+{#if createOpen}
+  <!-- The same refresh the editor already does: the new row belongs in the list, the
+       counts line under it, and every category chip that might now have one more. -->
+  <ExerciseCreate
+    {categories}
+    on:close={() => (createOpen = false)}
+    on:created={afterWorkoutEdit}
   />
 {/if}
 
@@ -927,6 +954,17 @@
   .lib-counts {
     /* .note's padding belongs to a line of its own, not to a bar shared with a button. */
     padding: 0;
+  }
+
+  /* The two ghost buttons group on the right so the counts line keeps the whole left:
+     three siblings in a space-between bar would spread them apart and move the line.
+     flex:none lets the counts line take the wrap at 320px instead of the buttons. */
+  .lib-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin-right: -10px;
+    flex: none;
   }
 
   .lib-scope {
