@@ -194,39 +194,42 @@ test.describe("Workout tab", () => {
 			const planExercises = [...new Set(plan.groups.flatMap((g) => g.exercises.map((e) => e.id)))];
 			expect(planExercises.length).toBeGreaterThan(1);
 
-			const planRow = page.locator(".sheet .row").first();
+						// Every plan is unfolded, so the boxes have to be scoped to the one plan this
+			// test is about - and one exercise can legitimately sit in two plans' lists.
+			const planBlock = page.locator(".sheet .plan").first();
+			const picks = planBlock.locator(".pick");
+			const planRow = planBlock.locator(".row");
 			await page.getByRole("button", { name: "Plan", exact: true }).click();
 			await expect(planRow).toBeVisible();
-			await expect(planRow).toContainText(`${planExercises.length} exercises`);
-			await expect(page.locator(".pick")).toHaveCount(0);
-
-			await planRow.click();
-			await expect(page.locator(".pick")).toHaveCount(planExercises.length);
-			await expect(page.locator(".pick.ticked")).toHaveCount(0);
 			await expect(planRow).toContainText(`0/${planExercises.length}`);
+			await expect(picks).toHaveCount(planExercises.length);
 
-			await page.locator(".pick").first().click();
+			// The header folds a plan away and back - it is the only thing on the row now.
+			await planRow.click();
+			await expect(picks).toHaveCount(0);
+			await planRow.click();
+			await expect(picks).toHaveCount(planExercises.length);
+
+			await picks.first().click();
 			await expect(page.locator(".ex")).toHaveCount(1);
-			await expect(page.locator(".pick.ticked")).toHaveCount(1);
+			await expect(planBlock.locator(".pick.ticked")).toHaveCount(1);
 			await expect(planRow).toContainText(`1/${planExercises.length}`);
 
 			// The sheet stays open so a session can be assembled one box at a time.
-			await page.locator(".pick").nth(1).click();
+			await picks.nth(1).click();
 			await expect(page.locator(".ex")).toHaveCount(2);
 
 			// Nothing is logged under these two, so un-ticking removes without asking.
-			await page.locator(".pick.ticked").first().click();
+			await planBlock.locator(".pick.ticked").first().click();
 			await expect(page.locator(".ex")).toHaveCount(1);
-			await expect(page.locator(".pick.ticked")).toHaveCount(1);
+			await expect(planBlock.locator(".pick.ticked")).toHaveCount(1);
 
 			// The ticks follow the day, not the trip through the sheet: reopen and they are
-			// still where the day actually left them. The plan stays expanded while the sheet
-			// remembers it, so the click only expands it when it happens to be closed.
+			// still where the day actually left them.
 			await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
 			await page.getByRole("button", { name: "Plan", exact: true }).click();
-			if (!(await page.locator(".pick").count())) await planRow.click();
-			await expect(page.locator(".pick")).toHaveCount(planExercises.length);
-			await expect(page.locator(".pick.ticked")).toHaveCount(1);
+			await expect(picks).toHaveCount(planExercises.length);
+			await expect(planBlock.locator(".pick.ticked")).toHaveCount(1);
 			await expect(planRow).toContainText(`1/${planExercises.length}`);
 			await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
 

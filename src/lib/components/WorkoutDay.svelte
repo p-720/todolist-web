@@ -284,7 +284,10 @@
 
   // A plan opens in place and shows its own exercises with a tick box each, so the sheet
   // is the whole decision: what to put on the day, and what is already on it.
-  let expanded = new Set();
+  // Unfolded by default - a tap per plan to reach the boxes is the extra step again. This
+  // tracks what you folded away rather than what you opened, so folding is remembered
+  // while the sheet is up and everything else stays open.
+  let collapsed = new Set();
   $: onDay = new Set((day.exercises || []).map((e) => e.exercise_id));
 
   function planItems(template) {
@@ -302,10 +305,10 @@
   }
 
   function togglePlan(id) {
-    const next = new Set(expanded);
+    const next = new Set(collapsed);
     if (next.has(id)) next.delete(id);
     else next.add(id);
-    expanded = next;
+    collapsed = next;
   }
 
   function toggleExercise(ex) {
@@ -609,11 +612,11 @@
           <div class="list">
             {#each plans.items as t (t.id)}
               {@const items = planItems(t)}
-              {@const open = expanded.has(t.id)}
+              {@const open = !collapsed.has(t.id)}
               <div class="plan">
                 <button class="row" class:open on:click={() => togglePlan(t.id)}>
                   <span class="row-name">{t.name}</span>
-                  <span class="row-num">{open ? `${items.filter((e) => onDay.has(e.id)).length}/${items.length}` : `${items.length} exercise${items.length === 1 ? '' : 's'}`}</span>
+                  <span class="row-num">{`${items.filter((e) => onDay.has(e.id)).length}/${items.length}`}</span>
                   <span class="caret">{open ? '▾' : '▸'}</span>
                 </button>
                 {#if open}

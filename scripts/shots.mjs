@@ -46,16 +46,13 @@ for (const [name, width, height] of views) {
 	wipe(scratch);
 	for (let i = 0; i < 4; i++) { await page.locator(".day-head .arrow").nth(1).click(); await page.waitForTimeout(350); }
 
-	// A plan opens in the sheet with a tick box per exercise; two get ticked in.
+	// Every plan is unfolded, so the tick boxes are there the moment the sheet opens.
 	await page.getByRole("button", { name: "Plan", exact: true }).click();
-	await page.waitForSelector(".sheet .row", { timeout: 10000 });
-	await page.locator(".sheet .row").first().click();
-	await page.waitForSelector(".pick", { timeout: 8000 });
-	await page.waitForTimeout(300);
-	await page.screenshot({ path: `${SHOT}-sheet-${name}.png` });
-	await page.locator(".pick").first().click();
+	await page.waitForSelector(".pick", { timeout: 10000 });
+	await page.locator(".sheet .plan").first().locator(".pick").first().click();
 	await page.waitForTimeout(600);
-	await page.locator(".pick").nth(1).click();
+	await page.screenshot({ path: `${SHOT}-sheet-${name}.png` });
+	await page.locator(".sheet .plan").first().locator(".pick").nth(1).click();
 	await page.waitForTimeout(800);
 	await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
 	await page.waitForTimeout(400);
