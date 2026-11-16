@@ -4,6 +4,7 @@ import {
 	deleteExercise,
 	getExercise,
 	setExerciseFavourite,
+	unarchiveExercise,
 	updateExercise,
 } from "$lib/server/workouts";
 import { requireUser } from "$lib/server/auth";
@@ -24,6 +25,12 @@ export async function PATCH({ params, request }) {
 	if (body.action === "archive") {
 		archiveExercise(user.id, id);
 		return json({ ok: true });
+	}
+	if (body.action === "unarchive") {
+		// The fresh row is the caller's proof the row is back in the library; it also
+		// makes this answer the same shape a plain field save already returns.
+		unarchiveExercise(user.id, id);
+		return json({ ok: true, exercise: getExercise(user.id, id) });
 	}
 	if (body.action === "favourite") {
 		setExerciseFavourite(user.id, id, !!body.isFavourite);

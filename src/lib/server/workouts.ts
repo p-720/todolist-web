@@ -111,11 +111,18 @@ const EXERCISE_COLUMNS = `e.id, e.name, e.category_id, e.kind, e.notes, e.weight
   (SELECT s.reps FROM workout_sets s WHERE s.exercise_id = e.id ORDER BY s.date DESC, s.id DESC LIMIT 1) AS last_reps,
   (SELECT MAX(s.weight_kg) FROM workout_sets s WHERE s.exercise_id = e.id AND s.reps > 0) AS best_weight`;
 
-export function getExercises(userId, { categoryId, q, includeAll, includeArchived, orderBy } = {}) {
+// Archived-ness and trained-ness are separate axes. `archivedOnly` is the library's
+// Archived scope and overrides includeArchived, so no caller can ask for "only archived"
+// and "everything" at once. The day picker sends neither flag, which is what keeps it clean.
+export function getExercises(
+	userId,
+	{ categoryId, q, includeAll, includeArchived, archivedOnly, orderBy } = {},
+) {
 	const db = getDb();
 	const where = ["e.user_id = ?"];
 	const args = [userId];
-	if (!includeArchived) where.push("e.archived_at IS NULL");
+	if (archivedOnly) where.push("e.archived_at IS NOT NULL");
+	else if (!includeArchived) where.push("e.archived_at IS NULL");
 	// The picker defaults to what you actually train; "show everything" is a toggle.
 	if (!includeAll) where.push("set_count > 0");
 	if (categoryId) {
@@ -203,6 +210,28 @@ export function updateExercise(userId, id, fields) {
 export function archiveExercise(userId, id) {
 	const db = getDb();
 	db.prepare("UPDATE exercises SET archived_at = ? WHERE id = ? AND user_id = ?").run(now(), id, userId);
+}
+
+// Deliberately an unconditional clear: unarchiving something that is not archived has
+// nothing to undo, so it answers ok rather than making a client guess whether it raced.
+export function unarchiveExercise(userId, id) {
+	const db = getDb();
+	db.prepare("UPDATE exercises SET archived_at = NULL WHERE id = ? AND user_id = ?").run(id, userId);
+}
+
+// The library's one honest number line: the whole library, not the rows a chip happens
+// to be leaving on screen. `defined` is everything not archived, trained its subset.
+export function getExerciseCounts(userId) {
+	const db = getDb();
+	return db
+		.prepare(
+			`SELECT COUNT(*) FILTER (WHERE archived_at IS NULL) AS defined,
+			        COUNT(*) FILTER (WHERE archived_at IS NULL AND EXISTS
+			              (SELECT 1 FROM workout_sets s WHERE s.exercise_id = exercises.id)) AS trained,
+			        COUNT(*) FILTER (WHERE archived_at IS NOT NULL) AS archived
+		   FROM exercises WHERE user_id = ?`,
+		)
+		.get(userId);
 }
 
 // History belongs to the exercise even when the exercise is archived, so a

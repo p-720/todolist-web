@@ -277,6 +277,51 @@ function plural(n, word) {
 	return `${n} ${word}${n === 1 ? "" : word.endsWith("s") ? "es" : "s"}`;
 }
 
+// --- exercise library -------------------------------------------------------
+
+const SCRATCH_UNTRAINED = "Zz Spec Never Trained";
+const SCRATCH_ARCHIVED = "Zz Spec Archived Curl";
+const SCRATCH_DELETED = "Zz Spec Deleted Curl";
+
+const SCOPE_LABELS = { trained: "Trained", all: "All", archived: "Archived" };
+
+// Every assertion about the library is a lie if it was read off a different scope than
+// the test thinks, so switching scopes proves it landed before anything is asserted.
+async function openLibrary(page, scope = "trained", viewport = null) {
+	if (viewport) await page.setViewportSize(viewport);
+	await openWorkout(page);
+	await page.locator(".seg-btn", { hasText: "Exercises" }).first().click();
+	await expect(page.locator(".lib-scope")).toBeVisible();
+	if (scope !== "trained") {
+		await page.locator(".lib-scope .seg-btn", { hasText: SCOPE_LABELS[scope] }).click();
+		await expect(page.locator(".lib-scope .seg-btn.active")).toHaveText(SCOPE_LABELS[scope]);
+	}
+}
+
+const libRow = (page, name) => page.locator(".table .row", { hasText: name });
+
+// The counts line is checked against the exercise table, not against the endpoint that
+// draws it: a query quietly counting the wrong rows has to fail here.
+function exerciseCountsFromDb() {
+	const db = openDb(true);
+	const row = db
+		.prepare(
+			`SELECT COUNT(*) FILTER (WHERE e.archived_at IS NULL) AS defined,
+			        COUNT(*) FILTER (WHERE e.archived_at IS NULL AND EXISTS
+			            (SELECT 1 FROM workout_sets s WHERE s.exercise_id = e.id)) AS trained,
+			        COUNT(*) FILTER (WHERE e.archived_at IS NOT NULL) AS archived
+		   FROM exercises e
+		  WHERE e.user_id = (SELECT id FROM users WHERE username = ?)`,
+		)
+		.get(TEST_USER);
+	db.close();
+	return row;
+}
+
+// The app's own sentence for those numbers, so the assertion reads like the line does.
+const countsLine = (c) =>
+	`${c.trained} trained · ${c.defined} defined${c.archived ? ` · ${c.archived} archived` : ""}`;
+
 // --- plans -------------------------------------------------------------------
 
 const SCRATCH_PLAN = "Zz Spec Plan Edit";
@@ -1260,6 +1305,146 @@ test.describe("Workout tab", () => {
 		}
 	});
 
+	test("the library's All scope reaches the exercises you never trained, and says how many there are", async ({ page, request }) => {
+		let id = null;
+		try {
+			await page.setViewportSize({ width: 390, height: 844 });
+			id = await mintExercise(request, SCRATCH_UNTRAINED);
+
+			await openLibrary(page, "trained");
+			// What the tab has always shown: a row nothing was ever logged with is not here.
+			await expect(libRow(page, SCRATCH_UNTRAINED)).toHaveCount(0);
+			await page.screenshot({ path: "/tmp/lib-trained-390.png" });
+
+			await openLibrary(page, "all");
+			const row = libRow(page, SCRATCH_UNTRAINED).first();
+			await expect(row).toBeVisible();
+			// It is still a row you can open; it just has no last set to quote.
+			await expect(row.locator(".dot")).toBeVisible();
+			await expect(row.locator(".row-num")).toHaveText("—");
+			// The quiet line has to agree with the table, including the row this run minted.
+			await expect(page.locator(".lib-counts")).toHaveText(countsLine(exerciseCountsFromDb()));
+			// Scroll for the screenshot only: `orderBy=recent` puts an untouched exercise last,
+			// so the top of the list looks exactly like the Trained scope without it.
+			await row.scrollIntoViewIfNeeded();
+			await page.screenshot({ path: "/tmp/lib-all-390.png" });
+
+			// Same scope, desktop width: one bar above the chips, not beside them.
+			await openLibrary(page, "all", { width: 1440, height: 900 });
+			const wide = libRow(page, SCRATCH_UNTRAINED).first();
+			await expect(wide).toBeVisible();
+			await wide.scrollIntoViewIfNeeded();
+			await page.screenshot({ path: "/tmp/lib-all-1440.png" });
+		} finally {
+			if (id) await dropExercise(id);
+		}
+	});
+
+	test("archiving is reversible: it leaves Trained, waits in Archived, stays out of the picker, and Unarchive returns it", async ({ page, request }) => {
+		const scratch = localDate(7);
+		await wipeDay(scratch);
+		let id = null;
+		try {
+			await page.setViewportSize({ width: 390, height: 844 });
+			id = await createLoggedExercise(request, SCRATCH_ARCHIVED, scratch);
+
+			await openLibrary(page);
+			await libRow(page, SCRATCH_ARCHIVED).first().click();
+			await page.getByRole("button", { name: "Edit", exact: true }).click();
+			const editor = page.getByRole("dialog", { name: "Edit exercise" });
+			await editor.getByRole("button", { name: "Archive", exact: true }).click();
+			await page.getByRole("alertdialog").getByTestId("confirm-yes").click();
+			await expect(editor).toHaveCount(0);
+			await expect(libRow(page, SCRATCH_ARCHIVED)).toHaveCount(0);
+			// It moved out of `defined` and into `archived`, which is only readable here.
+			await expect(page.locator(".lib-counts")).toHaveText(countsLine(exerciseCountsFromDb()));
+
+			// Archived is its own scope, not just "everything": All stays non-archived.
+			await openLibrary(page, "all");
+			await expect(libRow(page, SCRATCH_ARCHIVED)).toHaveCount(0);
+
+			await openLibrary(page, "archived");
+			const archivedRow = libRow(page, SCRATCH_ARCHIVED).first();
+			await expect(archivedRow).toBeVisible();
+			await expect(archivedRow).toHaveClass(/archived/);
+			// The seg's colour transition is 150ms; a shot taken on the click lands mid-fade
+			// and shows an active button that is not yet the active button.
+			await page.waitForTimeout(220);
+			await page.screenshot({ path: "/tmp/lib-archived-390.png" });
+
+			await archivedRow.click();
+			await page.getByRole("button", { name: "Edit", exact: true }).click();
+			// The one-way door is the whole reason this screen changed.
+			await expect(editor.getByRole("button", { name: "Unarchive", exact: true })).toBeVisible();
+			await expect(editor.getByRole("button", { name: "Archive", exact: true })).toHaveCount(0);
+			await expect(editor.getByRole("button", { name: "Delete", exact: true })).toHaveCount(0);
+			await expect(editor.getByText(/kept while it is out of the library/)).toBeVisible();
+			await page.screenshot({ path: "/tmp/editor-archived-390.png" });
+			await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+
+			// The picker is the one place an archived row must never resurface: that is
+			// where a row you meant to retire gets logged again by accident.
+			await openDay(page, localDate(0));
+			await page.getByRole("button", { name: "＋ Exercise" }).click();
+			await page.locator(".sheet .search").fill(SCRATCH_ARCHIVED);
+			await expect(page.locator(".sheet .row", { hasText: SCRATCH_ARCHIVED })).toHaveCount(0);
+
+			await openLibrary(page, "archived");
+			await libRow(page, SCRATCH_ARCHIVED).first().click();
+			await page.getByRole("button", { name: "Edit", exact: true }).click();
+			await editor.getByRole("button", { name: "Unarchive", exact: true }).click();
+			// A restore needs no confirm, so that tap is the only thing standing between
+			// the row and the library.
+			await expect(editor).toHaveCount(0);
+			await openLibrary(page, "trained");
+			await expect(libRow(page, SCRATCH_ARCHIVED).first()).toBeVisible();
+			await expect(page.locator(".lib-counts")).not.toContainText("archived");
+			expect(exerciseCountsFromDb().archived).toBe(0);
+
+			// And the picker offers it again: without this half, the check above would also
+			// pass on a search box that can find nothing at all.
+			await openDay(page, localDate(0));
+			await page.getByRole("button", { name: "＋ Exercise" }).click();
+			await page.locator(".sheet .search").fill(SCRATCH_ARCHIVED);
+			await expect(page.locator(".sheet .row", { hasText: SCRATCH_ARCHIVED }).first()).toBeVisible();
+		} finally {
+			await wipeDay(scratch);
+			if (id) await dropExercise(id);
+		}
+	});
+
+	test("a never-trained exercise can be deleted for real, from the All scope", async ({ page, request }) => {
+		const headers = { Authorization: `Bearer ${await mintToken()}` };
+		let id = null;
+		try {
+			await page.setViewportSize({ width: 390, height: 844 });
+			id = await mintExercise(request, SCRATCH_DELETED);
+
+			await openLibrary(page, "all");
+			await libRow(page, SCRATCH_DELETED).first().click();
+			await page.getByRole("button", { name: "Edit", exact: true }).click();
+			const editor = page.getByRole("dialog", { name: "Edit exercise" });
+			// Nothing was ever logged with it, so both exits are on the table - which only
+			// the All scope can reach, since Trained hides exactly these rows.
+			await expect(editor.getByRole("button", { name: "Archive", exact: true })).toBeVisible();
+			await expect(editor.getByRole("button", { name: "Delete", exact: true })).toBeVisible();
+			await editor.getByRole("button", { name: "Delete", exact: true }).click();
+			const confirm = page.getByRole("alertdialog");
+			await expect(confirm).toContainText("has no logged sets");
+			await confirm.getByTestId("confirm-yes").click();
+
+			await expect(editor).toHaveCount(0);
+			await expect(page.locator(".detail")).toHaveCount(0);
+			await expect(libRow(page, SCRATCH_DELETED)).toHaveCount(0);
+			// Gone from the file, not just off the screen: a 200 here would mean the list
+			// lied and the row is still in the picker.
+			expect((await request.get(api(`exercises/${id}`), { headers })).status()).toBe(404);
+			await expect(page.locator(".lib-counts")).toHaveText(countsLine(exerciseCountsFromDb()));
+		} finally {
+			if (id) await dropExercise(id);
+		}
+	});
+
 	test("categories: add one, rename and recolour it, delete it while it is in use", async ({ page, request }) => {
 		const headers = { Authorization: `Bearer ${await mintToken()}` };
 		const scratchDay = localDate(5);
@@ -2120,6 +2305,43 @@ test.describe("Workout sync across devices", () => {
 		} finally {
 			for (const tab of tabs) await tab.context.close();
 			if (exerciseId) await dropSyncExercise(request, exerciseId, scratch);
+		}
+	});
+
+	// The library's scope is client state, so a remote write is the one thing that can
+	// quietly throw it back to Trained under someone reading 115 rows.
+	test("a remote change keeps the library on the scope you were reading", async ({ page, request }) => {
+		const urls = [];
+		let phone = null;
+		let id = null;
+		try {
+			// The sync describe has no signIn hook of its own: the other tests here get it
+			// from openSignedInTab, and this one drives its own single tab.
+			await signIn(page, request);
+			await page.setViewportSize({ width: 390, height: 844 });
+			id = await mintExercise(request, SCRATCH_UNTRAINED);
+			await openLibrary(page, "all");
+			const row = libRow(page, SCRATCH_UNTRAINED).first();
+			await expect(row).toBeVisible();
+
+			// Attached after the switch: everything counted here is the refresh the remote
+			// message caused, which is the only way "it kept the scope" can be proved rather
+			// than asserted about a screen that never moved.
+			page.on("request", (r) => {
+				if (r.url().includes("/api/workout/exercises")) urls.push(r.url());
+			});
+			phone = await phoneSocket();
+			phone.send(JSON.stringify({ type: "workouts:update" }));
+
+			await expect.poll(() => urls.length).toBeGreaterThan(0);
+			await expect(page.locator(".lib-scope .seg-btn.active")).toHaveText("All");
+			await expect(libRow(page, SCRATCH_UNTRAINED).first()).toBeVisible();
+			// Every request the refresh made has to have asked for the scope on screen; one
+			// bare `exercises?orderBy=recent` in here is the list snapping back to Trained.
+			expect(urls.every((u) => u.includes("includeAll=1"))).toBe(true);
+		} finally {
+			if (phone) phone.close();
+			if (id) await dropExercise(id);
 		}
 	});
 });

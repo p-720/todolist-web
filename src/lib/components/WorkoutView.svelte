@@ -29,6 +29,13 @@
   // A category chip is a filter, not a label. The library is 114 rows deep, and
   // "show me chest" is the only way anyone finds anything in it.
   let categoryFilter = null;
+  // How far into the library the list reaches: what you have trained, everything not
+  // archived, or the rows you archived. Its own variable because "show me chest" and
+  // "show me what I never trained" are different questions that have to combine.
+  let libraryScope = 'trained';
+  // `{ trained, defined, archived }` from the server, never counted off the rows on
+  // screen — a chip would make that number lie.
+  let libraryCounts = null;
   // The Records tab's rep-max grid keeps its own chips and its own logged/estimated
   // switch: library and grid are different screens, and sharing one filter would make
   // "show me chest" here rewrite the list over there.
@@ -86,7 +93,9 @@
       const [summaryRes, pbRes, exerciseRes, categoryRes] = await Promise.all([
         getJson('stats?type=summary'),
         getJson('stats?type=pb'),
-        getJson('exercises?orderBy=recent'),
+        // The library's own loader, not a bare fetch: onSync runs through here, and a
+        // remote write must not snap the list back to the scope the user left.
+        loadExercises(),
         getJson('categories'),
         loadCalendar(),
         loadAnalysis(),
@@ -192,9 +201,39 @@
   $: weekPoints = analysisWeeks.map((w) => ({ date: w.week_start, value: w[aMetric] || 0 }));
   $: activeAnalysis = ANALYSIS_METRICS.find((m) => m.key === aMetric) || ANALYSIS_METRICS[0];
 
+  // The archived scope wants every archived row whatever it has been trained with, so it
+  // switches both server flags on; Trained is today's behaviour and stays the default.
+  const SCOPE_QUERY = {
+    trained: '',
+    all: '&includeAll=1',
+    archived: '&includeAll=1&archivedOnly=1',
+  };
+
   async function loadExercises() {
-    return getJson(`exercises?orderBy=recent${categoryFilter ? `&categoryId=${categoryFilter}` : ''}`);
+    const res = await getJson(
+      `exercises?orderBy=recent&counts=1${SCOPE_QUERY[libraryScope]}${categoryFilter ? `&categoryId=${categoryFilter}` : ''}`,
+    );
+    libraryCounts = res.counts;
+    return res.exercises;
   }
+
+  async function setScope(next) {
+    if (libraryScope === next) return;
+    libraryScope = next;
+    try {
+      exercises = await loadExercises();
+    } catch (e) {
+      error = 'Could not switch scope.';
+      console.error(e);
+    }
+  }
+
+  // Quiet by design: one line that cannot drift, rather than a badge on each chip.
+  $: countsLine = libraryCounts
+    ? `${libraryCounts.trained} trained · ${libraryCounts.defined} defined${
+        libraryCounts.archived ? ` · ${libraryCounts.archived} archived` : ''
+      }`
+    : '';
 
   async function loadCategories() {
     return getJson('categories');
@@ -649,6 +688,7 @@
       />
     {:else}
       <div class="lib-bar">
+        <p class="note lib-counts">{countsLine}</p>
         <button class="ghost-btn" on:click={() => (categoriesOpen = true)}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 5h7l9 9-7 7-9-9V5Z"></path>
@@ -656,6 +696,11 @@
           </svg>
           Categories
         </button>
+      </div>
+      <div class="seg lib-scope">
+        <button class="seg-btn small" class:active={libraryScope === 'trained'} on:click={() => setScope('trained')}>Trained</button>
+        <button class="seg-btn small" class:active={libraryScope === 'all'} on:click={() => setScope('all')}>All</button>
+        <button class="seg-btn small" class:active={libraryScope === 'archived'} on:click={() => setScope('archived')}>Archived</button>
       </div>
       {#if categories.length}
         <div class="chips">
@@ -671,7 +716,7 @@
       {/if}
       <div class="table cols">
         {#each exercises as ex}
-          <button class="row" on:click={() => openExercise(ex.id)}>
+          <button class="row" class:archived={ex.archived_at} on:click={() => openExercise(ex.id)}>
             {#if ex.is_favourite}
               <svg class="star" style="color: {ex.category_color || '#6c7086'}" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
                 <polygon points="12 3 14.8 9 21.5 9.8 16.5 14.2 17.9 21 12 17.6 6.1 21 7.5 14.2 2.5 9.8 9.2 9"></polygon>
@@ -690,7 +735,7 @@
         {/each}
       </div>
       {#if !exercises.length}
-        <p class="note">Nothing logged yet.</p>
+        <p class="note">{libraryScope === 'archived' ? 'Nothing archived.' : libraryScope === 'all' ? 'Nothing defined yet.' : 'Nothing logged yet.'}</p>
       {/if}
     {/if}
   {/if}
@@ -873,8 +918,19 @@
 
   .lib-bar {
     display: flex;
-    justify-content: flex-end;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
     margin-bottom: 2px;
+  }
+
+  .lib-counts {
+    /* .note's padding belongs to a line of its own, not to a bar shared with a button. */
+    padding: 0;
+  }
+
+  .lib-scope {
+    margin-bottom: 8px;
   }
 
   .ghost-btn {
@@ -1347,6 +1403,19 @@
   .row:hover {
     transform: translateY(-2px);
     border-color: #454a60;
+  }
+
+  /* Still a row you can open — it just stops shouting: the sheet's own darker fill and
+     the greys the rest of the app mutes things with. No second row style. */
+  .row.archived {
+    background: #232636;
+    border-color: #363a4f;
+  }
+
+  .row.archived .row-name,
+  .row.archived .row-num,
+  .row.archived .row-sub {
+    color: #6c7086;
   }
 
   .row-name {

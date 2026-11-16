@@ -20,6 +20,9 @@
   // Comes from the row's set_count, and from the server's 409 if that goes stale while
   // the sheet is open. It is what decides whether Delete is on offer at all.
   let setCount = 0;
+  // From the row's archived_at: it is the only way into a row the library is hiding, so
+  // it is also the only thing that decides whether Unarchive or Archive is the offer.
+  let archived = false;
   let saving = false;
   let error = '';
   // 'archive' | 'delete' | null: which destructive step ConfirmDialog is asking about.
@@ -40,6 +43,7 @@
     restSeconds = exercise.default_rest_seconds == null ? '' : String(exercise.default_rest_seconds);
     favourite = !!exercise.is_favourite;
     setCount = exercise.set_count || 0;
+    archived = !!exercise.archived_at;
     error = '';
   }
 
@@ -103,7 +107,7 @@
           : {
               method: 'PATCH',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ action: 'archive' }),
+              body: JSON.stringify({ action: kind === 'unarchive' ? 'unarchive' : 'archive' }),
             },
       );
       const data = await res.json().catch(() => ({}));
@@ -115,11 +119,14 @@
         return;
       }
       if (!res.ok) {
-        error = data.error || (kind === 'delete' ? 'Could not delete it.' : 'Could not archive it.');
+        error =
+          data.error ||
+          (kind === 'delete' ? 'Could not delete it.' : kind === 'unarchive' ? 'Could not bring it back.' : 'Could not archive it.');
         return;
       }
-      // Both take the exercise out of the library, so the caller closes the drill-down
-      // too rather than leaving a card open on a row that is not in the list.
+      // All three take this card out from under the user: archive and delete leave the
+      // library, unarchive returns the row to a scope the list may not be showing. Either
+      // way the caller closes the drill-down rather than leaving it on a vanished row.
       notifyWorkoutsChanged();
       dispatch('gone');
     } catch (e) {
@@ -188,14 +195,24 @@
       </div>
     </form>
 
-    <p class="section-title">Remove</p>
+    <p class="section-title">{archived ? 'Archived' : 'Remove'}</p>
     <div class="danger-row">
-      <button class="danger-btn" type="button" on:click={() => (asking = 'archive')}>Archive</button>
+      {#if archived}
+        <!-- no confirm: it is idempotent, keeps every set, and Archive is the way back out
+             of it, so a dialog here is only a tax on undoing the mistake -->
+        <button class="restore-btn" type="button" on:click={() => remove('unarchive')}>Unarchive</button>
+      {:else}
+        <button class="danger-btn" type="button" on:click={() => (asking = 'archive')}>Archive</button>
+      {/if}
       {#if !setCount}
         <button class="danger-btn" type="button" on:click={() => (asking = 'delete')}>Delete</button>
       {/if}
     </div>
-    {#if setCount}
+    {#if archived}
+      <p class="note">
+        {setCount ? `${plural(setCount, 'set')} kept while it is out of the library. ` : 'Nothing has ever been logged with it. '}Unarchiving puts it back where it was.
+      </p>
+    {:else if setCount}
       <p class="note">{plural(setCount, 'set')} logged with it, so it can only be archived. The history stays either way.</p>
     {:else}
       <p class="note">Deleting erases the exercise and its target. Archiving keeps the sets and hides the row.</p>
@@ -395,6 +412,24 @@
 
   .danger-btn:hover {
     border-color: #f38ba8;
+  }
+
+  /* Unarchive gives something back, so it borrows the blue the Save button already uses
+     rather than inventing a third kind of button. */
+  .restore-btn {
+    flex: 1;
+    min-height: 44px;
+    background: none;
+    border: 1px solid #454a60;
+    border-radius: 10px;
+    color: #b4befe;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .restore-btn:hover {
+    border-color: #b4befe;
   }
 
   .note {
