@@ -2,12 +2,16 @@
 // Covers: create on start (provisional end — Google requires one), orphan closed on next start,
 // end patched on stop, provisional honors duration hint (min 60s), no-op without open event.
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 // db.ts resolves data/ + pomotasker.db from process.cwd() at import time
-process.chdir(mkdtempSync(path.join(tmpdir(), "pomotasker-cal-")));
+const dir = mkdtempSync(path.join(tmpdir(), "pomotasker-cal-"));
+process.chdir(dir);
+// ...and the fresh cwd it mints is an empty SQLite file, so without this every run of
+// this file leaves another 224K directory behind in /tmp (there were 68).
+process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
 
 const { startEvent, stopEvent } = await import("../src/lib/server/calendar.ts");
 

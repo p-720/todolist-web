@@ -48,6 +48,40 @@ login endpoint would set (`signUserToken` + the user row from `data/pomotasker.d
 injects it as a cookie. `POMOTASK_TEST_PASSWORD` still wins when set, for runs against a
 remote `APP_URL`.
 
+### Production build check (dev server is NOT the shipped shape)
+Everything normally runs against vite; `npm run build` + `node server.js` is what ships
+(websocket mounted by the app itself, statics served by it too). To exercise that shape:
+
+```bash
+# every DATA path is process.cwd()-relative (db.ts, ws-server.js, reminders.js, auth-server.js,
+# vapid.ts), so a scratch cwd is the whole isolation lever — but statics resolve from
+# import.meta.url, so build/ has to move intact next to server.js.
+mkdir -p /tmp/pomo-prod/data && cd /tmp/pomo-prod
+ln -s /home/andrew/src/pomotasker/node_modules .
+cp -a /home/andrew/src/pomotasker/{build,server.js,ws-server.js,reminders.js,auth-server.js,package.json} .
+node -e "const D=require('better-sqlite3');new D('/home/andrew/src/pomotasker/data/pomotasker.db',{readonly:true})\
+  .prepare('VACUUM INTO ?').run('/tmp/pomo-prod/data/pomotasker.db')"   # a plain cp misses the WAL
+cd /tmp/pomo-prod && PORT=4310 HOST=127.0.0.1 BASE_PATH=/pomotask node server.js &
+
+# POMOTASK_DB points the spec at the copy, so the test writes never touch the real data
+LIBS=$(cat /tmp/pwlibs) LD_LIBRARY_PATH="$LIBS/lib" PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1 \
+  APP_URL=http://127.0.0.1:4310/pomotask POMOTASK_DB=/tmp/pomo-prod/data/pomotasker.db \
+  node node_modules/@playwright/test/cli.js test tests/workouts.spec.js --project=firefox
+```
+
+- **`npm run build` kills a running vite dev server** — it runs `svelte-kit sync`, which rewrites
+  `.svelte-kit/generated/*` out from under it. `curl -s -o /dev/null -w '%{http_code}' \
+  http://localhost:5173/pomotask/` after any build; restart with the documented `setsid nohup` line.
+- **`POMO_BASE=''` is a no-op** — nothing in JS reads it; `base: "/pomotask"` is hardcoded in
+  `svelte.config.js` and `vite.config.ts`. It survives only in this file's dev command.
+- **node 18 for the box's runtime** (see `DEPLOY.md`: armv7, node 18.20.2, no ICU): nixpkgs no
+  longer ships `nodejs_18`, so grab `https://nodejs.org/dist/v18.20.2/node-v18.20.2-linux-x64.tar.xz`
+  and `npm rebuild better-sqlite3` against it in a copy of `node_modules` (better-sqlite3 dlopens
+  lazily, so a mismatch surfaces at `new Database()`, not at import).
+- **`jose` must stay ≤ 6.1.0** — ≥ 6.2 verifies with `/[\p{Cs}\p{Cn}]/u`, which a no-ICU V8 refuses
+  to compile. Install on the box with `npm ci` from the committed lock, never by rsyncing this
+  machine's `node_modules`.
+
 ### Notes
 - Uses system `playwright` (nix store), not `playwright-cli` or npm `@playwright/test`
 - Dev server runs on `http://localhost:5173/pomotask` (SvelteKit base path)
