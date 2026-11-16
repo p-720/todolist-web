@@ -353,10 +353,30 @@ function ensureGroup(db, sessionId) {
 		.run(sessionId, DEFAULT_GROUP_NAME).lastInsertRowid;
 }
 
-// Adding an exercise to a day appends to the last group — the user logs one
-// superset per day in their whole history, so asking which group each time
-// would be friction for a case that never happens.
-function sessionExerciseFor(userId, date, exerciseId, groupId) {
+// A plan's own block names have to survive being ticked in, so a day-add can name a block
+// the day does not have yet. Matched case-insensitively: a plan says "Push" and a block
+// typed by hand says "push", and two blocks would split one superset across the day.
+// Returns null when no block was named, which is the caller's cue to use the day's last.
+function resolveGroup(db, session, { groupId, group }) {
+	if (groupId) return groupId;
+	const name = String(group?.name ?? "").trim();
+	if (!name) return null;
+	const found = db
+		.prepare("SELECT id FROM session_groups WHERE session_id = ? AND TRIM(name) = ? COLLATE NOCASE")
+		.get(session.id, name);
+	if (found) return found.id;
+	return db
+		.prepare(
+			`INSERT INTO session_groups (session_id, name, color, order_index)
+          VALUES (?, ?, ?, (SELECT COALESCE(MAX(order_index), -1) + 1 FROM session_groups WHERE session_id = ?))`,
+		)
+		.run(session.id, name, group?.color ?? null, session.id).lastInsertRowid;
+}
+
+// Adding an exercise to a day with no block named appends to the last group — the user logs
+// one superset per day in their whole history, so asking which group each time would be
+// friction for a case that never happens.
+function sessionExerciseFor(userId, date, exerciseId, spec = {}) {
 	const db = getDb();
 	const session = ensureSession(userId, date);
 	const existing = db
@@ -365,13 +385,16 @@ function sessionExerciseFor(userId, date, exerciseId, groupId) {
 	// id, not the row: callers bind this straight into a statement, and an object would
 	// be read as named parameters.
 	if (existing) {
+		// Ungrouped has no header to render under, so an add aimed at a block pulls it in.
+		// Anything already sitting in a block of its own stays where the user put it.
 		if (existing.group_id == null) {
-			db.prepare("UPDATE session_exercises SET group_id = ? WHERE id = ?").run(ensureGroup(db, session.id), existing.id);
+			const target = resolveGroup(db, session, spec) ?? ensureGroup(db, session.id);
+			db.prepare("UPDATE session_exercises SET group_id = ? WHERE id = ?").run(target, existing.id);
 		}
 		return existing.id;
 	}
 
-	const group = groupId || ensureGroup(db, session.id);
+	const targetGroupId = resolveGroup(db, session, spec) ?? ensureGroup(db, session.id);
 	const next =
 		(db
 			.prepare("SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM session_exercises WHERE session_id = ?")
@@ -380,7 +403,7 @@ function sessionExerciseFor(userId, date, exerciseId, groupId) {
 		.prepare(
 			"INSERT INTO session_exercises (user_id, session_id, group_id, exercise_id, order_index) VALUES (?, ?, ?, ?, ?)",
 		)
-		.run(userId, session.id, group, exerciseId, next).lastInsertRowid;
+		.run(userId, session.id, targetGroupId, exerciseId, next).lastInsertRowid;
 }
 
 // --- sets -------------------------------------------------------------------
@@ -575,10 +598,12 @@ function previousWorkout(userId, exerciseId, date) {
 	return { date: lastDate, sets };
 }
 
-export function addExerciseToDay(userId, { date, exerciseId, groupId }) {
+export function addExerciseToDay(userId, { date, exerciseId, groupId, group }) {
+	// The exercise is checked first on purpose: resolving `group` creates the block, and a
+	// rejected add must not leave the day with a block nothing was ever put in it.
 	if (!getExercise(userId, exerciseId)) return { error: "unknown exercise", status: 404 };
 	const db = getDb();
-	const id = sessionExerciseFor(userId, date, exerciseId, groupId);
+	const id = sessionExerciseFor(userId, date, exerciseId, { groupId, group });
 	copyPreviousSets(db, userId, { id, exerciseId, date });
 	return { id };
 }
@@ -1052,15 +1077,14 @@ export function deleteTarget(userId, id) {
 
 // --- plans (FitNotes routines: a named group of exercises you stamp onto a day) ------
 
-export function getTemplates(userId) {
-	const db = getDb();
-	const templates = db
-		.prepare("SELECT id, name, order_index FROM session_templates WHERE user_id = ? ORDER BY order_index, id")
-		.all(userId);
-	const groups = db.prepare(
-		`SELECT id, name, color, order_index FROM template_groups
-          WHERE template_id = ? ORDER BY order_index, id`,
-	);
+// One builder for the list the sheet paints and for the answer a save hands back, so the
+// two cannot drift into different shapes of the same plan.
+function planGroups(db, templateId) {
+	const groups = db
+		.prepare(
+			"SELECT id, name, color, order_index FROM template_groups WHERE template_id = ? ORDER BY order_index, id",
+		)
+		.all(templateId);
 	const exercises = db.prepare(
 		`SELECT e.id, e.name, c.color AS category_color
            FROM template_exercises te
@@ -1068,13 +1092,92 @@ export function getTemplates(userId) {
            LEFT JOIN exercise_categories c ON c.id = e.category_id
           WHERE te.template_group_id = ? ORDER BY te.order_index, te.id`,
 	);
+	return groups.map((g) => ({ ...g, exercises: exercises.all(g.id) }));
+}
+
+export function getTemplates(userId) {
+	const db = getDb();
+	const templates = db
+		.prepare("SELECT id, name, order_index FROM session_templates WHERE user_id = ? ORDER BY order_index, id")
+		.all(userId);
 	return templates
-		.map((t) => ({
-			...t,
-			groups: groups.all(t.id).map((g) => ({ ...g, exercises: exercises.all(g.id) })),
-		}))
+		.map((t) => ({ ...t, groups: planGroups(db, t.id) }))
 		// A plan with nothing in it is a row the importer left behind, not a choice.
 		.filter((t) => t.groups.some((g) => g.exercises.length > 0));
+}
+
+export function getTemplate(userId, id) {
+	const db = getDb();
+	const row = db
+		.prepare("SELECT id, name, order_index FROM session_templates WHERE id = ? AND user_id = ?")
+		.get(id, userId);
+	return row ? { ...row, groups: planGroups(db, row.id) } : null;
+}
+
+// Whole-structure replace, not a diff: a plan's blocks have no identity the client can
+// carry across a reorder (template_groups.id is a row id the UI never sees), so the only
+// honest write is "here is the plan now". order_index is rewritten to match array order
+// in both directions — blocks first, then the exercises inside each block.
+export function updateTemplate(userId, id, { name, groups }) {
+	const db = getDb();
+	const plan = db.prepare("SELECT id FROM session_templates WHERE id = ? AND user_id = ?").get(id, userId);
+	if (!plan) return { error: "unknown plan", status: 404 };
+
+	const trimmed = String(name ?? "").trim();
+	if (!trimmed) return { error: "A plan needs a name.", status: 400 };
+	if (!Array.isArray(groups)) return { error: "missing groups", status: 400 };
+
+	const exerciseIds = [
+		...new Set(
+			groups.flatMap((g) => (g?.exercises ?? []).map((e) => Number(e?.exerciseId)).filter(Number.isInteger)),
+		),
+	];
+	// getTemplates hides a plan with nothing in it, so an emptied plan would look like the
+	// app ate it. The way to get rid of a plan is to delete it, and the copy says so.
+	if (!exerciseIds.length) {
+		return { error: "A plan needs at least one exercise - delete the plan instead.", status: 400 };
+	}
+	const mine = new Set(
+		db
+			.prepare(`SELECT id FROM exercises WHERE user_id = ? AND id IN (${exerciseIds.map(() => "?").join(",")})`)
+			.all(userId, ...exerciseIds)
+			.map((r) => r.id),
+	);
+	const foreign = exerciseIds.filter((x) => !mine.has(x));
+	if (foreign.length) return { error: "unknown exercise in plan", status: 400 };
+
+	db.transaction(() => {
+		db.prepare("UPDATE session_templates SET name = ? WHERE id = ? AND user_id = ?").run(trimmed, id, userId);
+		// FK cascades are declared on these tables but the connection never turns on
+		// `PRAGMA foreign_keys`, so the children go here by hand.
+		db.prepare("DELETE FROM template_exercises WHERE template_group_id IN (SELECT id FROM template_groups WHERE template_id = ?)").run(id);
+		db.prepare("DELETE FROM template_groups WHERE template_id = ?").run(id);
+		groups.forEach((g, gi) => {
+			const groupId = db
+				.prepare("INSERT INTO template_groups (template_id, name, color, order_index) VALUES (?, ?, ?, ?)")
+				.run(id, String(g?.name ?? "").trim() || DEFAULT_GROUP_NAME, g?.color ?? null, gi).lastInsertRowid;
+			(g?.exercises ?? []).forEach((e, ei) => {
+				const exerciseId = Number(e?.exerciseId);
+				if (!Number.isInteger(exerciseId)) return;
+				db.prepare("INSERT INTO template_exercises (template_group_id, exercise_id, order_index) VALUES (?, ?, ?)").run(groupId, exerciseId, ei);
+			});
+		});
+	})();
+	return getTemplate(userId, id);
+}
+
+// Hard delete, not archive: a plan has no history of its own and nothing can ever show an
+// archived one again, so an archive would just be an invisible row. Nothing points at a
+// plan — not a session, not a set — so no logged day can be reached from here.
+export function deleteTemplate(userId, id) {
+	const db = getDb();
+	if (!db.prepare("SELECT id FROM session_templates WHERE id = ? AND user_id = ?").get(id, userId)) return false;
+	db.transaction(() => {
+		db.prepare("DELETE FROM template_exercises WHERE template_group_id IN (SELECT id FROM template_groups WHERE template_id = ?)").run(id);
+		db.prepare("DELETE FROM template_groups WHERE template_id = ?").run(id);
+		db.prepare("DELETE FROM session_templates WHERE id = ? AND user_id = ?").run(id, userId);
+	})();
+	return true;
 }
 
 // Idempotent by design: the day's exercises are keyed on (session, exercise), so
@@ -1084,24 +1187,21 @@ export function applyTemplate(userId, templateId, date) {
 	const template = db.prepare("SELECT id, name FROM session_templates WHERE id = ? AND user_id = ?").get(templateId, userId);
 	if (!template) return { error: "unknown plan", status: 404 };
 	const session = ensureSession(userId, date);
+	const groupIdFor = new Map();
 	let added = 0;
 	for (const tg of db
 		.prepare("SELECT id, name, color FROM template_groups WHERE template_id = ? ORDER BY order_index, id")
 		.all(template.id)) {
-		const existing = db.prepare("SELECT id FROM session_groups WHERE session_id = ? AND name = ?").get(session.id, tg.name);
-		const groupId =
-			existing?.id ??
-			db
-				.prepare(
-					`INSERT INTO session_groups (session_id, name, color, order_index)
-                     VALUES (?, ?, ?, (SELECT COALESCE(MAX(order_index), -1) + 1 FROM session_groups WHERE session_id = ?))`,
-				)
-				.run(session.id, tg.name, tg.color, session.id).lastInsertRowid;
 		for (const te of db
 			.prepare("SELECT exercise_id FROM template_exercises WHERE template_group_id = ? ORDER BY order_index, id")
 			.all(tg.id)) {
 			if (db.prepare("SELECT 1 FROM session_exercises WHERE session_id = ? AND exercise_id = ?").get(session.id, te.exercise_id)) continue;
-			sessionExerciseFor(userId, date, te.exercise_id, groupId);
+			// resolved on the first exercise that actually needs it, so a block whose every
+			// exercise is already on the day does not appear on it as an empty header
+			if (!groupIdFor.has(tg.id)) {
+				groupIdFor.set(tg.id, resolveGroup(db, session, { group: { name: tg.name, color: tg.color } }));
+			}
+			sessionExerciseFor(userId, date, te.exercise_id, { groupId: groupIdFor.get(tg.id) });
 			added += 1;
 		}
 	}

@@ -274,6 +274,97 @@ function plural(n, word) {
 	return `${n} ${word}${n === 1 ? "" : word.endsWith("s") ? "es" : "s"}`;
 }
 
+// --- plans -------------------------------------------------------------------
+
+const SCRATCH_PLAN = "Zz Spec Plan Edit";
+const SCRATCH_PLAN_RENAMED = "Zz Spec Plan Renamed";
+const SCRATCH_PLAN_BLOCKS = "Zz Spec Plan Blocks";
+const SCRATCH_PLAN_DELETED = "Zz Spec Plan Deleted";
+const SCRATCH_PLAN_SHOT = "Zz Spec Plan Shot";
+const SCRATCH_BLOCK_A = "Zz Spec Block A";
+const SCRATCH_BLOCK_B = "Zz Spec Block B";
+const SCRATCH_BLOCK_RENAMED = "Zz Spec Block Renamed";
+const SCRATCH_BLOCK_PUSH = "Zz Spec Block Push";
+const SCRATCH_BLOCK_PULL = "Zz Spec Block Pull";
+const SCRATCH_PUSH = "Zz Spec Plan Press";
+const SCRATCH_PULL = "Zz Spec Plan Row";
+const SCRATCH_HOLD = "Zz Spec Plan Hold";
+const SCRATCH_EXTRA = "Zz Spec Plan Fly";
+const SCRATCH_LOST = "Zz Spec Plan Deleted Curl";
+
+async function mintExercise(request, name) {
+	const headers = { Authorization: `Bearer ${await mintToken()}` };
+	const created = await (await request.post(api("exercises"), { headers, data: { name } })).json();
+	if (!created.id) throw new Error(`could not create ${name}: ${JSON.stringify(created)}`);
+	return created.id;
+}
+
+// A plan can only be minted from a logged day, so stage one: blocks, exercises under them,
+// then save that day as a plan. The caller wipes the staged day straight after — a plan is
+// meant to outlive the day it was copied from, which is what these tests then lean on.
+// `date` comes back out for teardown: the exact string that was written, never a fresh
+// localDate() that may since have rolled over into a different day.
+async function mintPlan(request, { name, date, blocks }) {
+	const headers = { Authorization: `Bearer ${await mintToken()}` };
+	const exerciseIds = [];
+	for (const block of blocks) {
+		const group = await (await request.post(api("day/groups"), { headers, data: { date, name: block.name } })).json();
+		if (!group.id) throw new Error(`could not create block ${block.name}: ${JSON.stringify(group)}`);
+		for (const exerciseName of block.exercises) {
+			const id = await mintExercise(request, exerciseName);
+			exerciseIds.push(id);
+			const res = await request.post(api("day/exercises"), { headers, data: { date, exerciseId: id, groupId: group.id } });
+			if (!res.ok()) throw new Error(`could not stage ${exerciseName} on ${date}: ${await res.text()}`);
+		}
+	}
+	const res = await request.post(api("templates"), { headers, data: { date, name } });
+	const body = await res.json();
+	if (!res.ok()) throw new Error(`could not save ${name} as a plan: ${JSON.stringify(body)}`);
+	return { id: body.id, name: body.name, exerciseIds };
+}
+
+// Teardown for a plan the run minted, by id, straight to the file so it still works when
+// the endpoint under test is the thing that is broken. Children first: the FK cascades are
+// declared on these tables, but the connection never turns on `PRAGMA foreign_keys`.
+function dropPlan(id) {
+	if (!id) return;
+	const db = new Database(DB_PATH);
+	db.prepare("DELETE FROM template_exercises WHERE template_group_id IN (SELECT id FROM template_groups WHERE template_id = ?)").run(id);
+	db.prepare("DELETE FROM template_groups WHERE template_id = ?").run(id);
+	db.prepare("DELETE FROM session_templates WHERE id = ?").run(id);
+	db.close();
+}
+
+// The sheet refetches this every time it opens, so a plan that only *looks* saved in the
+// client fails here rather than in a screenshot.
+async function planApi(request) {
+	const headers = { Authorization: `Bearer ${await mintToken()}` };
+	return (await (await request.get(api("templates"), { headers })).json()).templates;
+}
+
+const planExerciseIds = (plan) => plan.groups.flatMap((g) => g.exercises.map((e) => e.id));
+
+// The Plans sheet's block of rows for one plan, keyed on the pencil's label because the
+// row's own text is the thing a rename changes.
+const sheetPlan = (page, name) =>
+	page.locator(".sheet .plan").filter({ has: page.getByRole("button", { name: `Edit ${name}`, exact: true }) });
+
+const planEditor = (page) => page.getByRole("dialog", { name: "Edit plan" });
+
+// Land the day view on `date` and prove it: the header is the only place the view says what
+// it is really showing, and wiping a date the run merely meant to visit is how a phantom day
+// survives in the user's history.
+async function openDay(page, date) {
+	await openWorkout(page);
+	const steps = Math.round((new Date(`${date}T12:00:00`).getTime() - new Date(`${localDate(0)}T12:00:00`).getTime()) / 86400000);
+	for (let i = 0; i < steps; i++) {
+		await page.locator(".day-head .arrow").nth(1).click();
+		await page.waitForTimeout(220);
+	}
+	await expect(page.locator(".day-head .date")).toContainText(dayjs(date).format("D MMM YYYY"));
+	return date;
+}
+
 // --- rep max grid -----------------------------------------------------------
 
 // The screen shows 1RM…12RM; the ladder a row can have is capped by the exercise's own
@@ -669,6 +760,309 @@ test.describe("Workout tab", () => {
 			await expect.poll(() => page.locator(".ex").count()).toBe(withPlan);
 		} finally {
 			await wipeDay(scratch);
+		}
+	});
+
+	test("plan editor: rename it, reorder and swap its exercises, refuse to empty it", async ({ page, request }) => {
+		const headers = { Authorization: `Bearer ${await mintToken()}` };
+		const date = localDate(6);
+		await wipeDay(date);
+		const ids = [];
+		let planId = null;
+		let extraId = null;
+		try {
+			const minted = await mintPlan(request, {
+				name: SCRATCH_PLAN,
+				date,
+				blocks: [
+					{ name: SCRATCH_BLOCK_A, exercises: [SCRATCH_PUSH, SCRATCH_PULL] },
+					{ name: SCRATCH_BLOCK_B, exercises: [SCRATCH_HOLD] },
+				],
+			});
+			planId = minted.id;
+			ids.push(...minted.exerciseIds);
+			await wipeDay(date);
+
+			await page.setViewportSize({ width: 390, height: 900 });
+			await openWorkout(page);
+			await page.getByRole("button", { name: "Plan", exact: true }).click();
+			const head = sheetPlan(page, SCRATCH_PLAN);
+			await head.scrollIntoViewIfNeeded();
+			await expect(head.locator(".pick")).toHaveCount(3);
+			// the pencil sits in the header row, beside the tap that folds the plan
+			await expect(head.getByRole("button", { name: `Edit ${SCRATCH_PLAN}`, exact: true })).toBeVisible();
+			await page.screenshot({ path: "/tmp/plansheet-390.png" });
+
+			await head.getByRole("button", { name: `Edit ${SCRATCH_PLAN}`, exact: true }).click();
+			const editor = planEditor(page);
+			await expect(editor).toBeVisible();
+			await expect(editor.locator("input[type=text]").first()).toHaveValue(SCRATCH_PLAN);
+			await expect(editor.locator(".block")).toHaveCount(2);
+			await expect(editor.locator(".block").first().locator(".ex-name")).toHaveText([SCRATCH_PUSH, SCRATCH_PULL]);
+			await page.screenshot({ path: "/tmp/peditor-390.png" });
+
+			// rename the plan, rename its first block, and move its second exercise up — all
+			// in one edit, saved once
+			await editor.locator("input[type=text]").first().fill(SCRATCH_PLAN_RENAMED);
+			await editor.locator(".block-name").first().fill(SCRATCH_BLOCK_RENAMED);
+			await editor.locator(".block").first().getByRole("button", { name: `Move ${SCRATCH_PULL} up`, exact: true }).click();
+			await editor.getByRole("button", { name: "Save", exact: true }).click();
+			await expect(editor).toHaveCount(0);
+			await expect(page.locator(".flash")).toContainText(SCRATCH_PLAN_RENAMED);
+			await expect(sheetPlan(page, SCRATCH_PLAN_RENAMED).locator(".row")).toContainText(SCRATCH_PLAN_RENAMED);
+
+			await sheetPlan(page, SCRATCH_PLAN_RENAMED).getByRole("button", { name: `Edit ${SCRATCH_PLAN_RENAMED}`, exact: true }).click();
+			await expect(editor.locator(".block-name").first()).toHaveValue(SCRATCH_BLOCK_RENAMED);
+			await expect(editor.locator(".block").first().locator(".ex-name")).toHaveText([SCRATCH_PULL, SCRATCH_PUSH]);
+
+			// add one from the block's own search, remove one, drop the second block
+			extraId = await mintExercise(request, SCRATCH_EXTRA);
+			ids.push(extraId);
+			const first = editor.locator(".block").first();
+			await first.locator(".search").fill(SCRATCH_EXTRA);
+			await expect(first.locator(".result").first()).toBeVisible();
+			await first.locator(".result").first().click();
+			await first.getByRole("button", { name: `Remove ${SCRATCH_PULL} from plan`, exact: true }).click();
+			await editor.locator(".block").nth(1).getByRole("button", { name: `Remove block ${SCRATCH_BLOCK_B}`, exact: true }).click();
+			const blockAsk = page.getByRole("alertdialog");
+			await expect(blockAsk).toContainText(`Remove ${SCRATCH_BLOCK_B}?`);
+			await expect(blockAsk).toContainText("come off the plan");
+			await blockAsk.getByTestId("confirm-yes").click();
+			await editor.getByRole("button", { name: "Save", exact: true }).click();
+			await expect(editor).toHaveCount(0);
+
+			// closing and reopening the sheet reads it back from the server, so what is on
+			// screen now is what the plan actually became
+			await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
+			await page.getByRole("button", { name: "Plan", exact: true }).click();
+			await sheetPlan(page, SCRATCH_PLAN_RENAMED).getByRole("button", { name: `Edit ${SCRATCH_PLAN_RENAMED}`, exact: true }).click();
+			await expect(editor.locator(".block")).toHaveCount(1);
+			await expect(editor.locator(".block-name").first()).toHaveValue(SCRATCH_BLOCK_RENAMED);
+			await expect(editor.locator(".block").first().locator(".ex-name")).toHaveText([SCRATCH_PUSH, SCRATCH_EXTRA]);
+
+			// down to its last exercise: removing that one is refused, because getTemplates
+			// hides a plan with nothing in it and a plan the app ate looks like a lost day
+			await editor.locator(".block").first().getByRole("button", { name: `Remove ${SCRATCH_PUSH} from plan`, exact: true }).click();
+			await editor.getByRole("button", { name: "Save", exact: true }).click();
+			await expect(editor).toHaveCount(0);
+			expect(planExerciseIds((await planApi(request)).find((t) => t.id === planId))).toEqual([extraId]);
+
+			await sheetPlan(page, SCRATCH_PLAN_RENAMED).getByRole("button", { name: `Edit ${SCRATCH_PLAN_RENAMED}`, exact: true }).click();
+			await editor.locator(".block").first().getByRole("button", { name: `Remove ${SCRATCH_EXTRA} from plan`, exact: true }).click();
+			await editor.getByRole("button", { name: "Save", exact: true }).click();
+			await expect(editor.getByText("delete the plan instead")).toBeVisible();
+			await expect(page.locator(".flash")).toContainText("delete the plan instead");
+			// the plan survives its own emptying, with the exercise the server refused to drop
+			expect(planExerciseIds((await planApi(request)).find((t) => t.id === planId))).toEqual([extraId]);
+
+			// and an exercise that is not the user's cannot be written into a plan at all
+			const foreign = await request.patch(api(`templates/${planId}`), {
+				headers,
+				data: { name: SCRATCH_PLAN_RENAMED, groups: [{ name: SCRATCH_BLOCK_RENAMED, color: null, exercises: [{ exerciseId: 987654321 }] }] },
+			});
+			expect(foreign.status()).toBe(400);
+			expect(planExerciseIds((await planApi(request)).find((t) => t.id === planId))).toEqual([extraId]);
+		} finally {
+			dropPlan(planId);
+			for (const id of ids) await dropExercise(id);
+			await wipeDay(date);
+		}
+	});
+
+	test("a plan ticked in lands in its own blocks, in the plan's order", async ({ page, request }) => {
+		const headers = { Authorization: `Bearer ${await mintToken()}` };
+		const date = localDate(7);
+		await wipeDay(date);
+		const ids = [];
+		let planId = null;
+		try {
+			const minted = await mintPlan(request, {
+				name: SCRATCH_PLAN_BLOCKS,
+				date,
+				blocks: [
+					{ name: SCRATCH_BLOCK_PUSH, exercises: [SCRATCH_PUSH] },
+					{ name: SCRATCH_BLOCK_PULL, exercises: [SCRATCH_PULL] },
+				],
+			});
+			planId = minted.id;
+			ids.push(...minted.exerciseIds);
+			// the day the plan was copied from goes away, so everything below is the plan
+			// rebuilding a day rather than the day still holding what it was built from
+			await wipeDay(date);
+
+			await openDay(page, date);
+			await expect(page.locator(".ex")).toHaveCount(0);
+			await expect(page.getByText("Nothing on this day yet")).toBeVisible();
+
+			await page.getByRole("button", { name: "Plan", exact: true }).click();
+			const head = sheetPlan(page, SCRATCH_PLAN_BLOCKS);
+			await expect(head.locator(".pick")).toHaveCount(2);
+			await head.locator(".pick").first().click();
+			await expect(page.locator(".ex")).toHaveCount(1);
+			await head.locator(".pick").nth(1).click();
+			await expect(page.locator(".block")).toHaveCount(2);
+
+			// the day took the plan's blocks and their order, not the day's last block for
+			// both of them, which is what the old add path could not do
+			await expect(page.locator(".block-name")).toHaveText([SCRATCH_BLOCK_PUSH, SCRATCH_BLOCK_PULL]);
+			await expect(page.locator(".block").first().locator(".ex-name")).toHaveText(SCRATCH_PUSH);
+			await expect(page.locator(".block").nth(1).locator(".ex-name")).toHaveText(SCRATCH_PULL);
+
+			const shown = await (await request.get(api(`day?date=${date}`), { headers })).json();
+			expect(shown.groups.map((g) => g.name)).toEqual([SCRATCH_BLOCK_PUSH, SCRATCH_BLOCK_PULL]);
+			expect(shown.groups.map((g) => g.exercises.map((e) => e.name))).toEqual([[SCRATCH_PUSH], [SCRATCH_PULL]]);
+
+			// and the sheet still knows both are on the day
+			await expect(head.locator(".pick.ticked")).toHaveCount(2);
+			await expect(head.locator(".row-num")).toHaveText("2/2");
+
+			await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
+			await page.screenshot({ path: "/tmp/plan-blocks-day.png" });
+
+			// the block match is case-insensitive, so a second exercise aimed at the plan's own
+			// block joins the one already on the day instead of minting a second copy of it
+			const extraId = await mintExercise(request, SCRATCH_EXTRA);
+			ids.push(extraId);
+			const again = await request.post(api("day/exercises"), {
+				headers,
+				data: { date, exerciseId: extraId, group: { name: SCRATCH_BLOCK_PUSH.toLowerCase(), color: null } },
+			});
+			expect(again.ok()).toBe(true);
+			const reused = await (await request.get(api(`day?date=${date}`), { headers })).json();
+			expect(reused.groups.map((g) => g.name)).toEqual([SCRATCH_BLOCK_PUSH, SCRATCH_BLOCK_PULL]);
+			expect(reused.groups.map((g) => g.exercises.map((e) => e.name))).toEqual([
+				[SCRATCH_PUSH, SCRATCH_EXTRA],
+				[SCRATCH_PULL],
+			]);
+
+			// and the day's own ＋ Exercise is untouched: with no block named it still drops
+			// into the last block instead of opening a third one
+			const blocks = await page.locator(".block").count();
+			await page.getByRole("button", { name: "＋ Exercise" }).click();
+			await page.locator(".sheet .search").fill("Curl");
+			await expect(page.locator(".sheet .row").first()).toBeVisible();
+			await page.locator(".sheet .row").first().click();
+			await expect(page.locator(".block")).toHaveCount(blocks);
+			await expect(page.locator(".block").nth(blocks - 1).locator(".ex")).toHaveCount(2);
+		} finally {
+			dropPlan(planId);
+			for (const id of ids) await dropExercise(id);
+			await wipeDay(date);
+		}
+	});
+
+	test("deleting a plan takes the plan away and nothing else", async ({ page, request }) => {
+		const headers = { Authorization: `Bearer ${await mintToken()}` };
+		const date = localDate(8);
+		await wipeDay(date);
+		let exId = null;
+		let planId = null;
+		try {
+			exId = await mintExercise(request, SCRATCH_LOST);
+			const logged = await (await request.post(api("sets"), { headers, data: { exerciseId: exId, date, weight: 15, reps: 6 } })).json();
+			expect(logged.id).toBeTruthy();
+			const plan = await (await request.post(api("templates"), { headers, data: { date, name: SCRATCH_PLAN_DELETED } })).json();
+			planId = plan.id;
+
+			await openDay(page, date);
+			await expect(page.locator(".ex")).toHaveCount(1);
+			await expect(page.locator(".set-row")).toHaveCount(1);
+
+			await page.getByRole("button", { name: "Plan", exact: true }).click();
+			await sheetPlan(page, SCRATCH_PLAN_DELETED).getByRole("button", { name: `Edit ${SCRATCH_PLAN_DELETED}`, exact: true }).click();
+			await planEditor(page).getByRole("button", { name: "Delete plan", exact: true }).click();
+			const ask = page.getByRole("alertdialog");
+			await expect(ask).toContainText(`Delete ${SCRATCH_PLAN_DELETED}?`);
+			// the copy has to answer the only question a delete really raises: what happens to
+			// the days already stamped from this plan, and can it be undone
+			await expect(ask).toContainText("keep every exercise and every set");
+			await expect(ask).toContainText("no undo");
+			await page.screenshot({ path: "/tmp/plan-delete-confirm.png" });
+			await ask.getByTestId("confirm-yes").click();
+
+			await expect(ask).toHaveCount(0);
+			await expect(planEditor(page)).toHaveCount(0);
+			await expect(sheetPlan(page, SCRATCH_PLAN_DELETED)).toHaveCount(0);
+			await expect(page.locator(".flash")).toContainText("Plan deleted");
+			expect((await planApi(request)).map((t) => t.id)).not.toContain(planId);
+
+			// the logged day is the real proof, so it gets rebuilt from the server rather than
+			// left showing what the client remembered before the delete
+			await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
+			await page.locator(".day-head .arrow").nth(1).click();
+			await page.waitForTimeout(300);
+			await page.locator(".day-head .arrow").nth(0).click();
+			await expect(page.locator(".day-head .date")).toContainText(dayjs(date).format("D MMM YYYY"));
+			await expect(page.locator(".ex")).toHaveCount(1);
+			await expect(page.locator(".set-row")).toHaveCount(1);
+
+			const db = openDb(true);
+			expect(db.prepare("SELECT COUNT(*) AS n FROM workout_sets WHERE exercise_id = ?").get(exId).n).toBe(1);
+			expect(db.prepare("SELECT COUNT(*) AS n FROM session_templates WHERE id = ?").get(planId).n).toBe(0);
+			expect(db.prepare("SELECT COUNT(*) AS n FROM template_exercises WHERE template_group_id IN (SELECT id FROM template_groups WHERE template_id = ?)").get(planId).n).toBe(0);
+			expect(db.prepare("SELECT COUNT(*) AS n FROM template_groups WHERE template_id = ?").get(planId).n).toBe(0);
+			db.close();
+		} finally {
+			dropPlan(planId);
+			if (exId) await dropExercise(exId);
+			await wipeDay(date);
+		}
+	});
+
+	test("plan editor at 390, 900 and 1440, with its Save clear of the bottom bar", async ({ page, request }) => {
+		const date = localDate(9);
+		await wipeDay(date);
+		const ids = [];
+		let planId = null;
+		try {
+			const minted = await mintPlan(request, {
+				name: SCRATCH_PLAN_SHOT,
+				date,
+				blocks: [
+					{ name: SCRATCH_BLOCK_A, exercises: [SCRATCH_PUSH, SCRATCH_PULL] },
+					{ name: SCRATCH_BLOCK_B, exercises: [SCRATCH_HOLD, SCRATCH_EXTRA] },
+				],
+			});
+			planId = minted.id;
+			ids.push(...minted.exerciseIds);
+			await wipeDay(date);
+
+			await openWorkout(page);
+			await page.getByRole("button", { name: "Plan", exact: true }).click();
+			await sheetPlan(page, SCRATCH_PLAN_SHOT).getByRole("button", { name: `Edit ${SCRATCH_PLAN_SHOT}`, exact: true }).click();
+			const editor = planEditor(page);
+			await expect(editor).toBeVisible();
+			await expect(editor.locator(".block")).toHaveCount(2);
+			const padding = () => editor.evaluate((el) => getComputedStyle(el).paddingBottom);
+			// the sheet scrolls inside itself, so a shot taken after a scroll would show the
+			// middle of a plan instead of the shell it is supposed to be checking
+			const toTop = () => editor.evaluate((el) => (el.scrollTop = 0));
+
+			await page.setViewportSize({ width: 390, height: 900 });
+			expect(await padding()).toBe("78px");
+			await page.screenshot({ path: "/tmp/peditor-390.png" });
+
+			// the fixed bottom bar paints over the last 64px of the screen, so the sheet has
+			// to reserve that band itself or the last thing in it is unreachable by thumb
+			await editor.locator(".danger-btn").scrollIntoViewIfNeeded();
+			await expect(async () => {
+				const r = await editor.locator(".danger-btn").boundingBox();
+				expect(r.y + r.height).toBeLessThan(900 - 64);
+			}).toPass();
+
+			for (const width of [900, 1440]) {
+				await page.setViewportSize({ width, height: 900 });
+				await expect.poll(padding).toBe("18px");
+				const r = await editor.boundingBox();
+				expect(Math.round(r.width)).toBe(480);
+				expect(Math.abs(r.x - (width - 480) / 2)).toBeLessThan(2);
+				await toTop();
+				await page.screenshot({ path: `/tmp/peditor-${width}.png` });
+			}
+		} finally {
+			dropPlan(planId);
+			for (const id of ids) await dropExercise(id);
+			await wipeDay(date);
 		}
 	});
 

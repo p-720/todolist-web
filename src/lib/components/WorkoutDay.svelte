@@ -6,6 +6,7 @@
   import { bestRepsForWeight } from '$lib/workout-math.js';
   import RestTimerCard from '$lib/components/RestTimerCard.svelte';
   import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+  import PlanEditor from '$lib/components/PlanEditor.svelte';
 
   export let date;
   export let onOpenExercise = null;
@@ -22,6 +23,9 @@
   let flash = null;
   let picker = { open: false, q: '', results: [], groupId: null, loading: false };
   let plans = { open: false, items: [] };
+  // The plan the editor sheet has open, or null. Held as the sheet's own row so the
+  // editor seeds from data the list already has.
+  let editingPlan = null;
   let renaming = null;
   let renameDraft = '';
   let planSaving = false;
@@ -327,10 +331,12 @@
     const seen = new Set();
     for (const g of template.groups || []) {
       for (const e of g.exercises || []) {
-        // A plan can list the same exercise under two blocks; the day only holds it once.
+        // A plan can list the same exercise under two blocks; the day only holds it once,
+        // so it keeps the first listing - and the block that listing sits under, which is
+        // what makes the tick land in the plan's own block instead of the day's last one.
         if (seen.has(e.id)) continue;
         seen.add(e.id);
-        items.push(e);
+        items.push({ ...e, block: { name: g.name, color: g.color } });
       }
     }
     return items;
@@ -357,20 +363,14 @@
   async function addFromPlan(ex) {
     busy = true;
     try {
-      await send('POST', 'day/exercises', { date, exerciseId: ex.id, groupId: defaultGroupId() });
+      // The plan's block travels with the exercise, and the day reuses a block of that name
+      // or makes one - so a plan ticked in from nothing reproduces its own shape.
+      await send('POST', 'day/exercises', { date, exerciseId: ex.id, group: ex.block });
       await loadDay();
     } catch {
       say(`Could not add ${ex.name}.`, 'warn');
     }
     busy = false;
-  }
-
-
-  // Plan exercises land in the last block you have, or ungrouped. FitNotes keeps a
-  // routine's own blocks; that needs the plan's group names carried through the POST,
-  // which is a server change, so the day stays flat for now.
-  function defaultGroupId() {
-    return day.groups.length ? day.groups[day.groups.length - 1].id : null;
   }
 
   async function saveAsPlan() {
@@ -637,11 +637,25 @@
               {@const items = planItems(t)}
               {@const open = !collapsed.has(t.id)}
               <div class="plan">
-                <button class="row" class:open on:click={() => togglePlan(t.id)}>
-                  <span class="row-name">{t.name}</span>
-                  <span class="row-num">{`${items.filter((e) => onDay.has(e.id)).length}/${items.length}`}</span>
-                  <span class="caret">{open ? '▾' : '▸'}</span>
-                </button>
+                <div class="plan-head">
+                  <button class="row" class:open on:click={() => togglePlan(t.id)}>
+                    <span class="row-name">{t.name}</span>
+                    <span class="row-num">{`${items.filter((e) => onDay.has(e.id)).length}/${items.length}`}</span>
+                    <span class="caret">{open ? '▾' : '▸'}</span>
+                  </button>
+                  <button
+                    class="pencil"
+                    type="button"
+                    aria-label={`Edit ${t.name}`}
+                    title="Edit plan"
+                    on:click|stopPropagation={() => (editingPlan = t)}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M12 20h9"></path>
+                      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+                    </svg>
+                  </button>
+                </div>
                 {#if open}
                   <div class="picks">
                     {#each items as e (e.id)}
@@ -666,6 +680,28 @@
         {/if}
       </div>
     </div>
+  {/if}
+
+  {#if editingPlan}
+    <PlanEditor
+      template={editingPlan}
+      on:close={() => (editingPlan = null)}
+      on:changed={(e) => {
+        // Repainted from the saved plan the server sent back, so the sheet shows what the
+        // rows actually became (a block name the server defaulted, new block ids) and not
+        // what we guessed.
+        const saved = e.detail;
+        plans.items = plans.items.map((t) => (t.id === saved.id ? saved : t));
+        editingPlan = null;
+        say(`Saved "${saved.name}"`);
+      }}
+      on:gone={(e) => {
+        plans.items = plans.items.filter((t) => t.id !== e.detail);
+        editingPlan = null;
+        say('Plan deleted.');
+      }}
+      on:error={(e) => say(e.detail, 'warn')}
+    />
   {/if}
 
   <div class="rest-slot">
@@ -1103,6 +1139,37 @@
 
   .plan.open {
     background: #20212e;
+  }
+
+  /* The pencil is a sibling of the header, never inside it: the header tap is the fold,
+     and a nested button is not even valid HTML. */
+  .plan-head {
+    display: flex;
+    align-items: center;
+  }
+
+  .plan-head .row {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .pencil {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    margin-right: -2px;
+    background: none;
+    border: 0;
+    border-radius: 8px;
+    color: #6c7086;
+    cursor: pointer;
+    flex: none;
+  }
+
+  .pencil:hover {
+    color: #b4befe;
+    background: #2a2e3f;
   }
 
   .caret {
