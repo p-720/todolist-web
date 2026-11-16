@@ -3,7 +3,7 @@
 //
 // Personal-record rules are NEVER evaluated here — they live in
 // src/lib/workout-math.js so the same numbers can be asserted without a browser.
-import { getDb, getSetting } from "./db.ts";
+import { getDb, getSetting, setSetting } from "./db.ts";
 import { DEFAULT_GROUP_NAME } from "./workout-ddl.js";
 import { breakdown, e1rm, fillWeeks, prEvents, repMaxTable, volumeByWeek } from "../workout-math.js";
 
@@ -1271,4 +1271,52 @@ export function getWorkoutSettings(userId) {
 		trackPrs: flag(userId, "workout_track_prs"),
 		markComplete: flag(userId, "workout_mark_complete"),
 	};
+}
+
+// PATCH owns exactly these. `workout_weight_increment` and `workout_track_prs` are still
+// reported above because the import wrote them, but nothing reads either one — accepting
+// a write for them would let the UI promise a behaviour that does not exist.
+const WRITABLE_SETTINGS = {
+	restSeconds: { column: "workout_rest_seconds", sentence: "Rest seconds have to be a whole number of seconds from 0 to 3600." },
+	restAutoStart: { column: "workout_rest_auto_start", flag: true, sentence: "Start the break when I tick a set has to be on or off." },
+	restSound: { column: "workout_rest_sound", flag: true, sentence: "Rest sound has to be on or off." },
+	restVibrate: { column: "workout_rest_vibrate", flag: true, sentence: "Vibrate has to be on or off." },
+	markComplete: { column: "workout_mark_complete", flag: true, sentence: "Mark sets complete has to be on or off." },
+};
+
+// Partial update, camelCase in. Validates the whole body before touching the DB so a
+// request that would be rejected half-way cannot leave the settings disagreeing.
+// Returns { error, status } or null on success — the caller answers with getWorkoutSettings
+// so the client repaints from the row it just wrote rather than from what it typed.
+export function updateWorkoutSettings(userId, body) {
+	if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "Send the settings you want changed as a JSON object.", status: 400 };
+
+	const writes = [];
+	for (const [name, value] of Object.entries(body)) {
+		const spec = WRITABLE_SETTINGS[name];
+		// Refused rather than skipped: silently dropping a key is what makes a setting
+		// look saved in the UI when the row behind it never changed.
+		if (!spec) return { error: `There is no setting called ${name}.`, status: 400 };
+		if (value === undefined) continue;
+
+		if (spec.flag) {
+			if (typeof value !== "boolean") return { error: spec.sentence, status: 400 };
+			// "1"/"0", never true/false: setSetting binds a string, and the same trap that
+			// makes updateExercise 500 on a boolean lives here too.
+			writes.push([spec.column, value ? "1" : "0"]);
+			continue;
+		}
+		// A number that is not an integer (or is a numeric string) is nonsense for a length
+		// in seconds, so it is rejected instead of rounded to something the user did not ask for.
+		if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 3600) return { error: spec.sentence, status: 400 };
+		writes.push([spec.column, String(value)]);
+	}
+
+	if (!writes.length) return null;
+	// One transaction: setSetting deletes on an empty value, so a mid-list throw would
+	// otherwise leave the flags half-applied and the sheet showing something else.
+	getDb().transaction(() => {
+		for (const [column, value] of writes) setSetting(userId, column, value);
+	})();
+	return null;
 }

@@ -365,6 +365,60 @@ async function openDay(page, date) {
 	return date;
 }
 
+// --- workout settings -------------------------------------------------------
+
+// These rows are the user's real settings, not scratch data: a run that leaves the rest at
+// 45s follows them around for the rest of their life. Every test that changes one captures
+// the rows first and replays them in `finally`.
+function workoutSettingsRows() {
+	const db = openDb(true);
+	const rows = db.prepare("SELECT key, value FROM settings WHERE key LIKE 'workout_%' ORDER BY key").all();
+	db.close();
+	// An empty value is what makes setSetting DELETE the row, so a capture that could not
+	// tell one apart would quietly leave the setting missing after the run.
+	for (const r of rows) if (typeof r.value !== "string" || !r.value.trim()) throw new Error(`cannot restore ${r.key}: empty value`);
+	return rows;
+}
+
+function workoutSetting(key) {
+	const db = openDb(true);
+	const value = db.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value;
+	db.close();
+	return value;
+}
+
+// Straight to the table rather than through the UI: a test about what a setting *does* should
+// not depend on the sheet that edits it, and the UI is asserted to agree right afterwards.
+function setWorkoutSetting(key, value) {
+	const db = openDb();
+	const user = db.prepare("SELECT id FROM users WHERE username = ?").get(TEST_USER);
+	db.prepare(
+		"INSERT INTO settings (user_id, key, value, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+	).run(user.id, key, String(value), new Date().toISOString().replace("T", " ").substring(0, 19));
+	db.close();
+}
+
+function restoreWorkoutSettings(rows) {
+	const db = openDb();
+	const user = db.prepare("SELECT id FROM users WHERE username = ?").get(TEST_USER);
+	const up = db.prepare(
+		"INSERT INTO settings (user_id, key, value, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+	);
+	const ts = new Date().toISOString().replace("T", " ").substring(0, 19);
+	for (const r of rows) up.run(user.id, r.key, r.value, ts);
+	db.close();
+}
+
+const settingsSheet = (page) => page.getByRole("dialog", { name: "Workout settings" });
+
+// Matched by their own wording, not by role name: the accessible name carries the On/Off word
+// too, so a switch that changes state would stop matching its own locator.
+const settingsToggle = (page, wording) => settingsSheet(page).locator(".toggle").filter({ hasText: wording });
+
+// Lat Pulldown has no rest of its own, so the day's ⏱ chip and the countdown both fall back
+// to the default under test rather than to a per-exercise length.
+const SETTINGS_SUBJECT = "Lat Pulldown";
+
 // --- rep max grid -----------------------------------------------------------
 
 // The screen shows 1RM…12RM; the ladder a row can have is capped by the exercise's own
@@ -1577,5 +1631,275 @@ test.describe("Workout tab", () => {
 		await showSection(page, "Rep maxes");
 		await page.screenshot({ path: "/tmp/drill-ladder-390.png" });
 		expect(await pageOverflow(page)).toBeLessThanOrEqual(1);
+	});
+
+	test("settings sheet: the default rest drives the countdown, and saving it needs no reload", async ({ page, request }) => {
+		const saved = workoutSettingsRows();
+		const date = localDate(11);
+		await wipeDay(date);
+		try {
+			await page.setViewportSize({ width: 390, height: 900 });
+			await openDay(page, date);
+
+			// The gear sits beside the date rather than in the row next to ＋ Exercise: measured
+			// at 390, that row wants 386px of buttons against the 374px it is given, so a fifth
+			// one wrapped it. This shot covers both halves - gear present, row still one line.
+			await page.screenshot({ path: "/tmp/day-actionrow-390.png" });
+			await expect(page.locator(".day-head .gear")).toBeVisible();
+			const actions = page.locator(".actions");
+			await expect(actions.locator(".act")).toHaveCount(4);
+			const bottoms = await actions.locator(".act").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().bottom));
+			expect(Math.max(...bottoms) - Math.min(...bottoms)).toBeLessThan(6); // one line, no wrap
+			const gear = await page.locator(".day-head .gear").boundingBox();
+			expect(gear.x + gear.width).toBeLessThan(390); // nothing clipped by the header's edge
+
+			await page.getByRole("button", { name: "＋ Exercise" }).click();
+			await page.locator(".sheet .search").fill(SETTINGS_SUBJECT);
+			await page.locator(".sheet .row").first().click();
+			await expect(page.locator(".ex")).toHaveCount(1);
+			const first = page.locator(".ex").first();
+			const seeded = await first.locator(".set-row").count();
+			const original = workoutSetting("workout_rest_seconds");
+			await expect(first.locator(".rest-set")).toHaveAttribute("title", `Rest ${original}s`);
+
+			await page.getByRole("button", { name: "Workout settings" }).click();
+			await expect(settingsSheet(page)).toBeVisible();
+			await expect(settingsSheet(page).locator("input.num")).toHaveValue(String(original));
+			await settingsSheet(page).locator("input.num").fill("45");
+			await expect(settingsSheet(page).locator(".read")).toHaveText("45s");
+			await settingsSheet(page).getByRole("button", { name: "Save", exact: true }).click();
+			await expect(settingsSheet(page)).toHaveCount(0);
+			await expect(page.locator(".flash")).toContainText("Settings saved.");
+
+			// Server round-trip proved twice: the file, and the open day view repainting its
+			// own ⏱ chip from it without a reload.
+			await expect.poll(() => workoutSetting("workout_rest_seconds")).toBe("45");
+			await expect(first.locator(".rest-set")).toHaveAttribute("title", "Rest 45s");
+			// Legibly too: a 45s rest used to render on this chip as "0.8m".
+			await expect(first.locator(".rest-set")).toHaveText("⏱ 45s");
+			expect((await (await request.get(api("settings"), { headers: { Authorization: `Bearer ${await mintToken()}` } })).json()).restSeconds).toBe(45);
+
+			// Reopen the day the way a user does, and log: the break has to take the new
+			// length. The digits are already ticking, so this pins "armed at 45" - and rules
+			// out the 3:00 it used to arm at - rather than "still exactly 45".
+			await page.locator(".day-head .arrow").nth(1).click();
+			await page.waitForTimeout(250);
+			await page.locator(".day-head .arrow").nth(0).click();
+			await expect(page.locator(".back-to-today")).toBeVisible();
+			await first.locator(".entry .num").first().fill("32.5");
+			await first.locator(".entry .num").nth(1).fill("8");
+			await first.locator(".log").click();
+			await expect(first.locator(".set-row")).toHaveCount(seeded + 1);
+			// A logged set only arms the break while "mark sets complete" is on, so with the
+			// user's own row off the tick is what arms it. Either way it is the set, not the
+			// ⏱ button, that starts this clock.
+			if (workoutSetting("workout_mark_complete") !== "1") await first.locator(".set-row").nth(seeded).locator(".tool.tick").click();
+			await expect(page.locator(".rest-slot .rest")).toBeVisible();
+			await expect(page.locator(".rest-slot .rest-time")).toHaveText(/^0:4\d/);
+			await expect(first.locator(".rest-set")).toHaveAttribute("title", "Rest 45s");
+			await page.screenshot({ path: "/tmp/settings-390-after.png" });
+		} finally {
+			restoreWorkoutSettings(saved);
+			await wipeDay(date);
+		}
+	});
+
+	test("settings sheet: 'Mark sets complete as I log them' off leaves a logged set unticked", async ({ page }) => {
+		const saved = workoutSettingsRows();
+		const date = localDate(12);
+		await wipeDay(date);
+		try {
+			setWorkoutSetting("workout_mark_complete", 0);
+			await openDay(page, date);
+			await page.getByRole("button", { name: "＋ Exercise" }).click();
+			await page.locator(".sheet .search").fill(SETTINGS_SUBJECT);
+			await page.locator(".sheet .row").first().click();
+			await expect(page.locator(".ex")).toHaveCount(1);
+			const first = page.locator(".ex").first();
+
+			// What the sheet shows has to be the row the server wrote, or the switch is
+			// decoration and the next test's result means nothing.
+			await page.getByRole("button", { name: "Workout settings" }).click();
+			await expect(settingsToggle(page, "Mark sets complete")).toHaveAttribute("aria-checked", "false");
+			await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
+
+			const seeded = await first.locator(".set-row").count();
+			await first.locator(".entry .num").first().fill("30");
+			await first.locator(".entry .num").nth(1).fill("10");
+			await first.locator(".log").click();
+			await expect(first.locator(".set-row")).toHaveCount(seeded + 1);
+			const logged = first.locator(".set-row").nth(seeded);
+			await expect(logged.locator("input").first()).toHaveValue("30");
+			await expect(logged).not.toHaveClass(/\bdone\b/);
+			// The tick's own label is the state ("Mark set 5 done" = unticked), which beats a
+			// class match that could also hit the component's scope hash.
+			await expect(logged.locator(".tool.tick")).toHaveAccessibleName(/Mark set \d+ done$/);
+
+			// Turning it back on through the sheet, and logging again straight away: the day
+			// view has to pick the new value up without a reload, or the sheet is a lie.
+			await page.getByRole("button", { name: "Workout settings" }).click();
+			await settingsToggle(page, "Mark sets complete").click();
+			await expect(settingsToggle(page, "Mark sets complete")).toHaveAttribute("aria-checked", "true");
+			await settingsSheet(page).getByRole("button", { name: "Save", exact: true }).click();
+			await expect(settingsSheet(page)).toHaveCount(0);
+
+			await first.locator(".entry .num").first().fill("30");
+			await first.locator(".entry .num").nth(1).fill("10");
+			await first.locator(".log").click();
+			await expect(first.locator(".set-row")).toHaveCount(seeded + 2);
+			await expect(first.locator(".set-row").nth(seeded + 1)).toHaveClass(/\bdone\b/);
+		} finally {
+			restoreWorkoutSettings(saved);
+			await wipeDay(date);
+		}
+	});
+
+	test("settings sheet: 'Start the break when I tick a set' off leaves a tick unarmed", async ({ page }) => {
+		const saved = workoutSettingsRows();
+		const date = localDate(13);
+		await wipeDay(date);
+		try {
+			setWorkoutSetting("workout_rest_auto_start", 0);
+			await openDay(page, date);
+			await page.getByRole("button", { name: "＋ Exercise" }).click();
+			await page.locator(".sheet .search").fill(SETTINGS_SUBJECT);
+			await page.locator(".sheet .row").first().click();
+			await expect(page.locator(".ex")).toHaveCount(1);
+			const first = page.locator(".ex").first();
+			await expect(first.locator(".set-row").first()).toBeVisible();
+
+			// Ticking is the action that used to always arm the break, so with the switch off
+			// it has to leave the clock alone... and the ⏱ button still has to start it.
+			await first.locator(".set-row").first().locator(".tool.tick").click();
+			await expect(first.locator(".set-row").first()).toHaveClass(/done/);
+			await expect(page.locator(".rest-slot .rest")).toHaveCount(0);
+
+			await first.locator(".rest-set").click();
+			await expect(page.locator(".rest-slot .rest")).toBeVisible();
+			await page.locator(".rest-slot .mini").last().click();
+			await expect(page.locator(".rest-slot .rest")).toHaveCount(0);
+
+			// ...and turning it back on in the sheet arms the very next tick, no reload.
+			// 17 is also the value that used to die in the browser: as a multiple of no step the
+			// native number box blocked the submit, so Save just sat there without asking anything.
+			await page.getByRole("button", { name: "Workout settings" }).click();
+			await expect(settingsToggle(page, "Start the break")).toHaveAttribute("aria-checked", "false");
+			await settingsToggle(page, "Start the break").click();
+			await settingsSheet(page).locator("input.num").fill("17");
+			await expect(settingsSheet(page).locator(".read")).toHaveText("17s");
+			await settingsSheet(page).getByRole("button", { name: "Save", exact: true }).click();
+			await expect(settingsSheet(page)).toHaveCount(0);
+			await expect.poll(() => workoutSetting("workout_rest_auto_start")).toBe("1");
+			await expect.poll(() => workoutSetting("workout_rest_seconds")).toBe("17");
+			await expect(first.locator(".rest-set")).toHaveText("⏱ 17s");
+
+			await first.locator(".set-row").nth(1).locator(".tool.tick").click();
+			await expect(page.locator(".rest-slot .rest-time")).toHaveText(/^0:1\d/);
+			await page.locator(".rest-slot .mini").last().click();
+		} finally {
+			restoreWorkoutSettings(saved);
+			await wipeDay(date);
+		}
+	});
+
+	test("PATCH /api/workout/settings answers nonsense with a sentence and changes nothing", async ({ page, request }) => {
+		const saved = workoutSettingsRows();
+		const headers = { Authorization: `Bearer ${await mintToken()}` };
+		const originalSeconds = workoutSetting("workout_rest_seconds");
+		const originalSound = workoutSetting("workout_rest_sound");
+		try {
+			for (const body of [
+				{ data: { restSeconds: "soon" }, error: /Rest seconds have to be/ },
+				{ data: { restSeconds: 99999 }, error: /Rest seconds have to be/ },
+				{ data: { restSeconds: 45.5 }, error: /Rest seconds have to be/ },
+				{ data: { restSeconds: -5 }, error: /Rest seconds have to be/ },
+				{ data: { restSound: "loud" }, error: /Rest sound has to be on or off/ },
+				{ data: { restSound: 1 }, error: /Rest sound has to be on or off/ },
+				{ data: { markComplete: null }, error: /Mark sets complete has to be on or off/ },
+				{ data: { weightIncrement: 5 }, error: /There is no setting called weightIncrement/ },
+				{ data: { restSeconds_typo: 45 }, error: /There is no setting called/ },
+			]) {
+				const res = await request.patch(api("settings"), { data: body.data, headers });
+				expect(res.status()).toBe(400);
+				// A plain sentence the sheet can show as-is, not a validation blob or a stack.
+				expect(await res.json()).toHaveProperty("error", expect.stringMatching(body.error));
+			}
+
+			// A bad key in an otherwise good body must not half-apply: a settings page that
+			// saves some of what you asked for is worse than one that saves none of it.
+			const mixed = await request.patch(api("settings"), { data: { restSeconds: 45, restSound: "loud" }, headers });
+			expect(mixed.status()).toBe(400);
+
+			// The refused writes left the file alone, and the endpoint agrees with the file.
+			expect(workoutSetting("workout_rest_seconds")).toBe(originalSeconds);
+			expect(workoutSetting("workout_rest_sound")).toBe(originalSound);
+			const body = await (await request.get(api("settings"), { headers })).json();
+			expect(body.restSeconds).toBe(Number(originalSeconds));
+			expect(body.restSound).toBe(originalSound === "1");
+
+			// And the sheet still shows what the file holds, not what the rejected bodies said.
+			await page.setViewportSize({ width: 390, height: 900 });
+			await openWorkout(page);
+			await page.getByRole("button", { name: "Workout settings" }).click();
+			await expect(settingsSheet(page).locator("input.num")).toHaveValue(originalSeconds);
+			await expect(settingsToggle(page, "Sound when the break ends")).toHaveAttribute("aria-checked", originalSound === "1" ? "true" : "false");
+
+			// A refused save has to be loud, not a Save button that appears to work: the server's
+			// sentence goes in the sheet and in the day view's own warn flash, the sheet stays open
+			// holding the value that failed, and the row behind it does not move.
+			await settingsSheet(page).locator("input.num").fill("99999");
+			await settingsSheet(page).getByRole("button", { name: "Save", exact: true }).click();
+			await expect(settingsSheet(page).locator(".form-error")).toHaveText(/Rest seconds have to be/);
+			await expect(page.locator(".flash.warn")).toContainText("Rest seconds have to be");
+			await expect(settingsSheet(page)).toBeVisible();
+			await expect(settingsSheet(page).locator("input.num")).toHaveValue("99999");
+			expect(workoutSetting("workout_rest_seconds")).toBe(originalSeconds);
+
+			await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
+			await expect(settingsSheet(page)).toHaveCount(0);
+			// Reopening seeds from the day view's copy again, so the refused number does not
+			// sit in the box waiting to be saved by the next innocent tap of Save.
+			await page.getByRole("button", { name: "Workout settings" }).click();
+			await expect(settingsSheet(page).locator("input.num")).toHaveValue(originalSeconds);
+			await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
+			await expect(settingsSheet(page)).toHaveCount(0);
+		} finally {
+			restoreWorkoutSettings(saved);
+		}
+	});
+
+	test("workout settings sheet at 390, 900 and 1440, with its Save clear of the bottom bar", async ({ page }) => {
+		await page.setViewportSize({ width: 390, height: 900 });
+		await openWorkout(page);
+		await page.getByRole("button", { name: "Workout settings" }).click();
+		await expect(settingsSheet(page)).toBeVisible();
+		const padding = () => settingsSheet(page).evaluate((el) => getComputedStyle(el).paddingBottom);
+		const save = settingsSheet(page).locator(".submit-btn");
+
+		expect(await padding()).toBe("78px");
+		await page.screenshot({ path: "/tmp/settings-390.png" });
+
+		// The fixed bottom bar paints over the last 64px of the screen, so the sheet has to
+		// reserve that band itself or Save is unreachable by thumb.
+		await save.scrollIntoViewIfNeeded();
+		await expect(async () => {
+			const r = await save.boundingBox();
+			expect(r.y + r.height).toBeLessThan(900 - 64);
+		}).toPass();
+
+		for (const width of [900, 1440]) {
+			await page.setViewportSize({ width, height: 900 });
+			await expect.poll(padding).toBe("18px");
+			const r = await settingsSheet(page).boundingBox();
+			expect(Math.round(r.width)).toBe(480);
+			expect(Math.abs(r.x - (width - 480) / 2)).toBeLessThan(2);
+			await settingsSheet(page).evaluate((el) => (el.scrollTop = 0));
+			await page.screenshot({ path: `/tmp/settings-${width}.png` });
+		}
+
+		// Nothing was saved, so no settings to restore - but a sheet left open here hands the
+		// next test a scrim over its clicks.
+		await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
+		await expect(settingsSheet(page)).toHaveCount(0);
 	});
 });

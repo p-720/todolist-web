@@ -7,6 +7,7 @@
   import RestTimerCard from '$lib/components/RestTimerCard.svelte';
   import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
   import PlanEditor from '$lib/components/PlanEditor.svelte';
+  import WorkoutSettings from '$lib/components/WorkoutSettings.svelte';
 
   export let date;
   export let onOpenExercise = null;
@@ -30,6 +31,7 @@
   let renameDraft = '';
   let planSaving = false;
   let planName = '';
+  let settingsOpen = false;
   let searchTimer = null;
   // What to do once the user confirms. The alternative is a promise around the dialog, and
   // that makes every caller async for no reason the reader benefits from.
@@ -128,7 +130,9 @@
       day.exercises = [...day.exercises];
       day = { ...day };
       if (res.prLabel) say(res.prLabel);
-      restFor(ex);
+      // "I logged it" is not "the set is done" when you log ahead of yourself: the
+      // auto-start switch decides whether a log is what arms the break.
+      if (settings.restAutoStart) restFor(ex);
     } catch (e) {
       say(`Could not log that set: ${e.message}`, 'warn');
     } finally {
@@ -171,7 +175,7 @@
       day = { ...day };
       // Ticking a set IS finishing it, so the break is the whole reason the tick exists:
       // ticking again (un-ticking a mistake, then the real thing) has to restart the clock.
-      if (next) restFor(ex);
+      if (next && settings.restAutoStart) restFor(ex);
     } catch (e) {
       say('Could not tick that set.', 'warn');
     }
@@ -392,8 +396,21 @@
   // The clock lives in $lib/stores/rest.js so it survives this view unmounting; only
   // the length belongs here, because it is per exercise.
 
-  function restSecondsFor(ex) {
-    return ex?.default_rest_seconds || settings.restSeconds || 0;
+  // The fallback is passed in rather than read from `settings` inside: Svelte 4 only
+  // re-runs a DOM update when a variable the expression itself names goes dirty, so a
+  // function that quietly reads `settings` would keep the old ⏱ chip after a settings save.
+  // The JS callers omit it and get the current value anyway.
+  function restSecondsFor(ex, fallback = settings.restSeconds) {
+    return ex?.default_rest_seconds || fallback || 0;
+  }
+
+  // "0.8m" is what a 45s rest used to render as, and it is a number nobody can read while
+  // mid-set - the same reading the settings sheet shows, so chip and sheet agree.
+  function restLabel(seconds) {
+    if (seconds < 60) return `${seconds}s`;
+    const m = Math.floor(seconds / 60);
+    const s = seconds % 60;
+    return s ? `${m}m ${s}s` : `${m}m`;
   }
 
   function restFor(ex) {
@@ -418,6 +435,19 @@
     setTimeout(() => {
       if (flash?.text === text) flash = null;
     }, 3200);
+  }
+
+  // The sheet answers with the rows the server just wrote, so the day view repaints from
+  // the DB instead of from what was typed into it. A rest already counting keeps its clock;
+  // only the switches (read when it expires) and the next start take the new values.
+  function settingsSaved(e) {
+    settings = e.detail;
+    configureRest({ duration: settings.restSeconds, sound: settings.restSound, vibrate: settings.restVibrate });
+    say('Settings saved.');
+  }
+
+  function settingsFailed(e) {
+    say(e.detail || 'Could not save those settings.', 'warn');
   }
 
   function shift(days) {
@@ -468,6 +498,12 @@
       {#if !isToday}<span class="back-to-today">today</span>{/if}
     </button>
     <button class="arrow" on:click={() => shift(1)} aria-label="Next day">›</button>
+    <button class="gear" on:click={() => (settingsOpen = true)} aria-label="Workout settings" title="Workout settings">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="3"></circle>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+      </svg>
+    </button>
   </div>
 
   <div class="actions">
@@ -513,6 +549,7 @@
       </header>
 
       {#each group.exercises as ex (ex.id)}
+        {@const rest = restSecondsFor(ex, settings.restSeconds)}
         <article class="ex">
           <div class="ex-head">
             <span class="dot" style="background: {ex.category_color || '#6c7086'}"></span>
@@ -588,7 +625,7 @@
             />
             <span class="unit">reps</span>
             <button class="log" on:click={() => addSet(ex)} disabled={busy}>Log</button>
-            <button class="rest-set" on:click={() => restFor(ex)} title="Rest {restSecondsFor(ex)}s">⏱ {Math.round(restSecondsFor(ex) / 60 * 10) / 10}m</button>
+            <button class="rest-set" on:click={() => restFor(ex)} title="Rest {rest}s">⏱ {restLabel(rest)}</button>
           </div>
           {#if hintFor(ex, draft[ex.id].weight)}
             <p class="set-hint next">{hintFor(ex, draft[ex.id].weight)}</p>
@@ -704,6 +741,15 @@
     />
   {/if}
 
+  {#if settingsOpen}
+    <WorkoutSettings
+      {settings}
+      on:close={() => (settingsOpen = false)}
+      on:saved={settingsSaved}
+      on:error={settingsFailed}
+    />
+  {/if}
+
   <div class="rest-slot">
     <RestTimerCard variant="bar" progress={$restProgress} />
   </div>
@@ -775,6 +821,22 @@
     border: 1px solid #45475a;
     border-radius: 999px;
     padding: 2px 8px;
+  }
+
+  /* Beside the date, not in the action row: measured at 390, that row wants 386px of buttons
+     against the 374px it is given, so a fifth control wrapped it. Same box as the day arrows
+     so the header reads as one strip of controls. */
+  .gear {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: #2a2e3f;
+    border: 1px solid #363a4f;
+    color: #94e2d5;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
   }
 
   .actions {
