@@ -61,6 +61,10 @@ ln -s /home/andrew/src/pomotasker/node_modules .
 cp -a /home/andrew/src/pomotasker/{build,server.js,ws-server.js,reminders.js,auth-server.js,package.json} .
 node -e "const D=require('better-sqlite3');new D('/home/andrew/src/pomotasker/data/pomotasker.db',{readonly:true})\
   .prepare('VACUUM INTO ?').run('/tmp/pomo-prod/data/pomotasker.db')"   # a plain cp misses the WAL
+cp -p /home/andrew/src/pomotasker/data/auth-secret /tmp/pomo-prod/data/   # REQUIRED, not optional
+# Without it the server silently *generates its own* data/auth-secret at boot, every request
+# the spec makes with a locally-minted token answers 401, and all 42 tests fail in a way that
+# looks completely like a production bug. (It did exactly that once.)
 cd /tmp/pomo-prod && PORT=4310 HOST=127.0.0.1 BASE_PATH=/pomotask node server.js &
 
 # POMOTASK_DB points the spec at the copy, so the test writes never touch the real data

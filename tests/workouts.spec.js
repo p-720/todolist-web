@@ -456,6 +456,18 @@ function workoutSettingsRows() {
 	return rows;
 }
 
+// A user who has never opened the settings sheet has no workout_* rows at all: the server
+// answers defaults (rest 180s, every flag on, notify off). Tests that read the file directly
+// were quietly asserting "this row exists", which is only true of the dev DB they were written
+// against — against a fresh user, or a server whose DB was migrated before the workout feature
+// existed, they read `undefined` and compared it to the 180 the app actually serves.
+const SETTING_DEFAULTS = {
+	workout_rest_seconds: "180",
+	workout_rest_sound: "1",
+	workout_rest_vibrate: "1",
+	workout_rest_notify: "0",
+};
+
 function workoutSetting(key) {
 	const db = openDb(true);
 	const value = db.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value;
@@ -1841,8 +1853,12 @@ test.describe("Workout tab", () => {
 		const shares = (await rows.locator(".lg-share").allTextContents()).map((t) => parseInt(t, 10));
 		// eight rows of rounded percentages can land a point either side of 100 and still
 		// be telling the truth; a row that vanished would not
-		expect(shares.reduce((a, s) => a + s, 0)).toBeGreaterThanOrEqual(97);
-		expect(shares.reduce((a, s) => a + s, 0)).toBeLessThanOrEqual(103);
+		const sum = shares.reduce((a, s) => a + s, 0);
+		// The rows in the message, because a sum that is short says nothing about which slice
+		// went missing — and this one has been short once, in a full-suite run, and never again.
+		const legend = () => rows.locator(".lg-label").allTextContents().then((l) => l.join(" | "));
+		expect(sum, `shares ${shares.join("+")} = ${sum} across [${await legend()}]`).toBeGreaterThanOrEqual(97);
+		expect(sum, `shares ${shares.join("+")} = ${sum} across [${await legend()}]`).toBeLessThanOrEqual(103);
 
 		const heaviest = heaviestCategoryAllTime();
 		await expect(rows.first().locator(".lg-label")).toHaveText(heaviest.label);
@@ -1857,8 +1873,9 @@ test.describe("Workout tab", () => {
 		await expect(rows).toHaveCount(9);
 		await expect(rows.last().locator(".lg-label")).toHaveText("Other");
 		const collapsed = (await rows.locator(".lg-share").allTextContents()).map((t) => parseInt(t, 10));
-		expect(collapsed.reduce((a, s) => a + s, 0)).toBeGreaterThanOrEqual(97);
-		expect(collapsed.reduce((a, s) => a + s, 0)).toBeLessThanOrEqual(103);
+		const collapsedSum = collapsed.reduce((a, s) => a + s, 0);
+		expect(collapsedSum, `shares ${collapsed.join("+")} = ${collapsedSum} across [${await legend()}]`).toBeGreaterThanOrEqual(97);
+		expect(collapsedSum, `shares ${collapsed.join("+")} = ${collapsedSum} across [${await legend()}]`).toBeLessThanOrEqual(103);
 		await page.screenshot({ path: "/tmp/analysis-donut.png" });
 
 		// an exercise row is a way into the exercise, from the same place the list rows are
@@ -2056,7 +2073,7 @@ test.describe("Workout tab", () => {
 			await expect(page.locator(".ex")).toHaveCount(1);
 			const first = page.locator(".ex").first();
 			const seeded = await first.locator(".set-row").count();
-			const original = workoutSetting("workout_rest_seconds");
+			const original = workoutSetting("workout_rest_seconds") ?? SETTING_DEFAULTS.workout_rest_seconds;
 			await expect(first.locator(".rest-set")).toHaveAttribute("title", `Rest ${original}s`);
 
 			await page.getByRole("button", { name: "Workout settings" }).click();
@@ -2401,8 +2418,12 @@ test.describe("Workout tab", () => {
 	test("PATCH /api/workout/settings answers nonsense with a sentence and changes nothing", async ({ page, request }) => {
 		const saved = workoutSettingsRows();
 		const headers = { Authorization: `Bearer ${await mintToken()}` };
-		const originalSeconds = workoutSetting("workout_rest_seconds");
-		const originalSound = workoutSetting("workout_rest_sound");
+		// The raw rows, so the refused-write assertions still mean "no row was created", and the
+		// value the API answers with, which is the row or the default when there is none.
+		const rawSeconds = workoutSetting("workout_rest_seconds");
+		const rawSound = workoutSetting("workout_rest_sound");
+		const originalSeconds = rawSeconds ?? SETTING_DEFAULTS.workout_rest_seconds;
+		const originalSound = rawSound ?? SETTING_DEFAULTS.workout_rest_sound;
 		try {
 			for (const body of [
 				{ data: { restSeconds: "soon" }, error: /Rest seconds have to be/ },
@@ -2429,8 +2450,8 @@ test.describe("Workout tab", () => {
 			expect(mixed.status()).toBe(400);
 
 			// The refused writes left the file alone, and the endpoint agrees with the file.
-			expect(workoutSetting("workout_rest_seconds")).toBe(originalSeconds);
-			expect(workoutSetting("workout_rest_sound")).toBe(originalSound);
+			expect(workoutSetting("workout_rest_seconds")).toBe(rawSeconds);
+			expect(workoutSetting("workout_rest_sound")).toBe(rawSound);
 			const body = await (await request.get(api("settings"), { headers })).json();
 			expect(body.restSeconds).toBe(Number(originalSeconds));
 			expect(body.restSound).toBe(originalSound === "1");
@@ -2439,7 +2460,7 @@ test.describe("Workout tab", () => {
 			await page.setViewportSize({ width: 390, height: 900 });
 			await openWorkout(page);
 			await page.getByRole("button", { name: "Workout settings" }).click();
-			await expect(settingsSheet(page).locator("input.num")).toHaveValue(originalSeconds);
+			await expect(settingsSheet(page).locator("input.num")).toHaveValue(String(originalSeconds));
 			await expect(settingsToggle(page, "Sound when the break ends")).toHaveAttribute("aria-checked", originalSound === "1" ? "true" : "false");
 
 			// A refused save has to be loud, not a Save button that appears to work: the server's
@@ -2451,7 +2472,7 @@ test.describe("Workout tab", () => {
 			await expect(page.locator(".flash.warn")).toContainText("Rest seconds have to be");
 			await expect(settingsSheet(page)).toBeVisible();
 			await expect(settingsSheet(page).locator("input.num")).toHaveValue("99999");
-			expect(workoutSetting("workout_rest_seconds")).toBe(originalSeconds);
+			expect(workoutSetting("workout_rest_seconds")).toBe(rawSeconds);
 
 			await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
 			await expect(settingsSheet(page)).toHaveCount(0);
