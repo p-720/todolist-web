@@ -4,7 +4,6 @@
   import { base } from '$app/paths';
   import { restActive, restProgress, configureRest, startRest, stopRest } from '$lib/stores/rest.js';
   import { bestRepsForWeight } from '$lib/workout-math.js';
-  import { clearPlanQueue, planQueue, queuePlan } from '$lib/stores/plan.js';
   import RestTimerCard from '$lib/components/RestTimerCard.svelte';
 
   export let date;
@@ -283,45 +282,60 @@
     }
   }
 
-  // A plan is a checklist, not a paste: tapping it queues it and you tick exercises in
-  // one at a time, so a session you only half did logs only what you actually did.
-  function queuePlanFrom(template) {
-    queuePlan(template);
-    plans.open = false;
-    say(`${template.name} queued - tick exercises in as you do them`);
+  // A plan opens in place and shows its own exercises with a tick box each, so the sheet
+  // is the whole decision: what to put on the day, and what is already on it.
+  let expanded = new Set();
+  $: onDay = new Set((day.exercises || []).map((e) => e.exercise_id));
+
+  function planItems(template) {
+    const items = [];
+    const seen = new Set();
+    for (const g of template.groups || []) {
+      for (const e of g.exercises || []) {
+        // A plan can list the same exercise under two blocks; the day only holds it once.
+        if (seen.has(e.id)) continue;
+        seen.add(e.id);
+        items.push(e);
+      }
+    }
+    return items;
   }
 
-  function clearQueue() {
-    clearPlanQueue();
+  function togglePlan(id) {
+    const next = new Set(expanded);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    expanded = next;
   }
 
-  // Queued exercises land in the last block you have, or ungrouped. FitNotes keeps a
+  function toggleExercise(ex) {
+    const existing = (day.exercises || []).find((e) => e.exercise_id === ex.id);
+    // Un-ticking is the same removal as the exercise's own ✕, so a box over logged sets
+    // still asks before deleting them.
+    if (existing) {
+      removeExercise(existing);
+      return;
+    }
+    addFromPlan(ex);
+  }
+
+  async function addFromPlan(ex) {
+    busy = true;
+    try {
+      await send('POST', 'day/exercises', { date, exerciseId: ex.id, groupId: defaultGroupId() });
+      await loadDay();
+    } catch {
+      say(`Could not add ${ex.name}.`, 'warn');
+    }
+    busy = false;
+  }
+
+
+  // Plan exercises land in the last block you have, or ungrouped. FitNotes keeps a
   // routine's own blocks; that needs the plan's group names carried through the POST,
   // which is a server change, so the day stays flat for now.
   function defaultGroupId() {
     return day.groups.length ? day.groups[day.groups.length - 1].id : null;
-  }
-
-  async function addFromPlan(item) {
-    try {
-      await send('POST', 'day/exercises', { date, exerciseId: item.exerciseId, groupId: defaultGroupId() });
-      await loadDay();
-    } catch (e) {
-      say(`Could not add ${item.name}.`, 'warn');
-    }
-  }
-
-  async function addAllFromPlan() {
-    const items = pending.map((p) => p.item);
-    for (const item of items) {
-      try {
-        await send('POST', 'day/exercises', { date, exerciseId: item.exerciseId, groupId: defaultGroupId() });
-      } catch (e) {
-        say(`Could not add ${item.name}.`, 'warn');
-        break;
-      }
-    }
-    await loadDay();
   }
 
   async function saveAsPlan() {
@@ -386,14 +400,6 @@
   $: isToday = date === dayjs().format('YYYY-MM-DD');
   $: if (date && !loading) loadDay();
 
-  $: queue = $planQueue;
-  // What the queued plan still expects that this day does not have yet. Recomputed off
-  // the day tree, so logging an exercise by hand reticks the checklist for free.
-  $: pending = (queue?.items || [])
-    .map((item) => ({ item, onDay: day.exercises.some((e) => e.exercise_id === item.exerciseId) }))
-    .filter((p) => !p.onDay);
-  $: queuedDone = queue ? queue.items.length - pending.length : 0;
-
   onMount(async () => {
     try {
       settings = await getJson('settings');
@@ -447,7 +453,7 @@
   {/if}
 
   {#if !day.groups.length}
-    <p class="note">Nothing on this day yet. Add an exercise, or stamp one of your plans onto it.</p>
+    <p class="note">Nothing on this day yet. Add an exercise, or tick some in from a plan.</p>
   {/if}
 
   {#each day.groups as group (group.id ?? 'ungrouped')}
@@ -568,30 +574,6 @@
     </section>
   {/each}
 
-  {#if queue}
-    <section class="block checklist">
-      <header class="block-head">
-        <span class="block-name">{queue.name}</span>
-        <span class="block-count">{queuedDone}/{queue.items.length}</span>
-        <span class="block-tools">
-          <button class="tool" on:click={addAllFromPlan} title="Add every exercise still missing">＋ all</button>
-          <button class="tool danger" on:click={clearQueue} aria-label="Clear the queued plan">✕</button>
-        </span>
-      </header>
-      {#each queue.items as item (item.exerciseId)}
-        {@const onDay = day.exercises.some((e) => e.exercise_id === item.exerciseId)}
-        <button class="check-row" class:on={onDay} disabled={onDay} on:click={() => !onDay && addFromPlan(item)}>
-          <span class="box">{onDay ? '✓' : '＋'}</span>
-          <span class="dot" style="background: {item.categoryColor || '#6c7086'}"></span>
-          <span class="row-name">{item.name}</span>
-        </button>
-      {/each}
-      {#if !pending.length}
-        <p class="note">Every exercise from {queue.name} is on this day.</p>
-      {/if}
-    </section>
-  {/if}
-
   {#if picker.open}
     <div class="scrim" on:click={() => (picker.open = false)} role="presentation">
       <div class="sheet" on:click|stopPropagation>
@@ -626,11 +608,33 @@
         {:else}
           <div class="list">
             {#each plans.items as t (t.id)}
-              {@const n = t.groups.reduce((a, g) => a + g.exercises.length, 0)}
-              <button class="row" class:active={$planQueue?.id === t.id} on:click={() => queuePlanFrom(t)}>
-                <span class="row-name">{t.name}</span>
-                <span class="row-num">{$planQueue?.id === t.id ? 'queued' : `${n} exercise${n === 1 ? '' : 's'}`}</span>
-              </button>
+              {@const items = planItems(t)}
+              {@const open = expanded.has(t.id)}
+              <div class="plan">
+                <button class="row" class:open on:click={() => togglePlan(t.id)}>
+                  <span class="row-name">{t.name}</span>
+                  <span class="row-num">{open ? `${items.filter((e) => onDay.has(e.id)).length}/${items.length}` : `${items.length} exercise${items.length === 1 ? '' : 's'}`}</span>
+                  <span class="caret">{open ? '▾' : '▸'}</span>
+                </button>
+                {#if open}
+                  <div class="picks">
+                    {#each items as e (e.id)}
+                      {@const ticked = onDay.has(e.id)}
+                      <button
+                        class="pick"
+                        class:ticked
+                        role="checkbox"
+                        aria-checked={ticked}
+                        disabled={busy}
+                        on:click={() => toggleExercise(e)}
+                      >
+                        <span class="box">{ticked ? '✓' : ''}</span>
+                        <span class="pick-name">{e.name}</span>
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
             {/each}
           </div>
         {/if}
@@ -906,10 +910,11 @@
     width: 46px;
   }
 
+  /* No `margin-left: auto` here: it pinned the tick and the reorder buttons to the far
+     edge, so on a wide screen they sat 900px from the reps box they act on. */
   .set-tools {
     display: flex;
     gap: 2px;
-    margin-left: auto;
   }
 
   .tool.tick {
@@ -933,56 +938,6 @@
   .star {
     color: #f9e2af;
     margin-left: 4px;
-  }
-
-  /* The queued plan: nothing lands on the day until you tick it in. */
-  .checklist {
-    border-style: dashed;
-  }
-
-  .check-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    background: none;
-    border: 0;
-    border-top: 1px solid #2a2e3f;
-    color: #cdd6f4;
-    font-size: 13px;
-    padding: 9px 4px;
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .check-row.on {
-    color: #6c7086;
-    cursor: default;
-  }
-
-  .check-row .box {
-    width: 20px;
-    height: 20px;
-    flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid #45475a;
-    border-radius: 6px;
-    font-size: 12px;
-    color: #a6e3a1;
-  }
-
-  .check-row:not(.on) .box {
-    color: #b4befe;
-  }
-
-  .row.active {
-    background: #2a2e3f;
-  }
-
-  .row.active .row-num {
-    color: #a6e3a1;
   }
 
   .num {
@@ -1114,6 +1069,60 @@
   .list {
     display: flex;
     flex-direction: column;
+  }
+
+  .plan.open {
+    background: #20212e;
+  }
+
+  .caret {
+    color: #6c7086;
+    font-size: 11px;
+    width: 12px;
+    text-align: right;
+  }
+
+  .picks {
+    border-top: 1px solid #2a2e3f;
+  }
+
+  .pick {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 9px 12px 9px 14px;
+    background: none;
+    border: 0;
+    border-bottom: 1px solid #2a2e3f;
+    color: #cdd6f4;
+    font-size: 14px;
+    text-align: left;
+  }
+
+  .pick:disabled {
+    opacity: 0.55;
+  }
+
+  .box {
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    flex: 0 0 auto;
+    border: 1px solid #454a60;
+    border-radius: 5px;
+    color: #a6e3a1;
+    font-size: 12px;
+  }
+
+  .pick.ticked .box {
+    background: #a6e3a11a;
+    border-color: #a6e3a1;
+  }
+
+  .pick.ticked .pick-name {
+    color: #6c7086;
   }
 
   .row {

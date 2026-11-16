@@ -46,15 +46,19 @@ for (const [name, width, height] of views) {
 	wipe(scratch);
 	for (let i = 0; i < 4; i++) { await page.locator(".day-head .arrow").nth(1).click(); await page.waitForTimeout(350); }
 
-	// A plan is queued, not dumped: two exercises ticked in by hand.
+	// A plan opens in the sheet with a tick box per exercise; two get ticked in.
 	await page.getByRole("button", { name: "Plan", exact: true }).click();
 	await page.waitForSelector(".sheet .row", { timeout: 10000 });
 	await page.locator(".sheet .row").first().click();
-	await page.waitForSelector(".checklist", { timeout: 8000 });
-	await page.locator(".check-row").first().click();
-	await page.waitForTimeout(700);
-	await page.locator(".check-row").nth(1).click();
-	await page.waitForTimeout(900);
+	await page.waitForSelector(".pick", { timeout: 8000 });
+	await page.waitForTimeout(300);
+	await page.screenshot({ path: `${SHOT}-sheet-${name}.png` });
+	await page.locator(".pick").first().click();
+	await page.waitForTimeout(600);
+	await page.locator(".pick").nth(1).click();
+	await page.waitForTimeout(800);
+	await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
+	await page.waitForTimeout(400);
 
 	// One logged set per exercise, the second ticked so "done" and the star both show.
 	const exs = page.locator(".ex");

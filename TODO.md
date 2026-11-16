@@ -341,10 +341,14 @@ scale, tap targets ≥44px, hover/press feedback on every control, no filler cop
       `bestRepsForWeight` (exact bucket within 0.01, else the heaviest strictly below,
       highest reps wins ties) + `bestRepsByWeight` buckets on the day payload, one
       GROUP BY per day load rather than per exercise.
-- [x] 3. A plan is a **checklist**, not a paste. Tapping one queues it (`planQueue` store);
-      the day stays empty until you tick exercises in, `＋ all` is the explicit shortcut.
-      The old `POST /templates/:id/apply` endpoint is now unused by the UI.
-      — queued plans do not survive a reload; that needs a column on workout_sessions.
+- [x] 3. A plan opens **in the sheet** with a tick box per exercise, so one popup is the
+      whole decision: which of its exercises go on the day, and which are already there
+      (`3/4` in the header). No queue, no checklist card on the day, no `＋ all`.
+      Un-ticking is the same removal as the exercise's own ✕, so it confirms when sets
+      are logged under it. `POST /templates/:id/apply` is unused by the UI.
+      — plan exercises all land in the last block you have (screenshots show a plan's
+        exercises under `SUPERSET 1`). Keeping the plan's own blocks means carrying its
+        group names through the POST, which is a server change.
 - [x] 4. Category chips filter the library (`?categoryId=`), toggle off by re-tapping.
 - [x] 5. Scrolling: the workout view had no scroll region while Goals and Stats each own
       one, so `.app-container`'s `height:100dvh; overflow:hidden` clipped History, Records

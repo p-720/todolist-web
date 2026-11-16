@@ -166,7 +166,7 @@ test.describe("Workout tab", () => {
 		}
 	});
 
-	test("day view: a plan queues as a checklist, sets log as editable rows", async ({ page, request }) => {
+	test("day view: plans tick in from the sheet, sets log as editable rows", async ({ page, request }) => {
 		// A date ahead of everything in the history, so the day starts empty and the
 		// prefill still has something to reach back to.
 		const scratch = localDate(1);
@@ -185,20 +185,50 @@ test.describe("Workout tab", () => {
 			await expect(page.locator(".back-to-today")).toBeVisible();
 			await expect(page.locator(".ex")).toHaveCount(0);
 
-			// A plan used to dump its whole exercise list onto the day. It now queues, and
-			// the day stays empty until you tick something in.
+			// Tapping a plan opens it in the sheet with a tick box per exercise: the sheet
+			// is the decision, no second step. Counted from the API rather than the sheet, so
+			// a plan that lists one exercise twice still expects one box.
 			// `exact` because "Save as plan" also contains "Plan".
-			await page.getByRole("button", { name: "Plan", exact: true }).click();
-			await expect(page.locator(".sheet .row").first()).toBeVisible();
-			await page.locator(".sheet .row").first().click();
-			await expect(page.locator(".checklist")).toBeVisible();
-			await expect(page.locator(".check-row").first()).toBeVisible();
-			await expect(page.locator(".ex")).toHaveCount(0);
+			const headers = { Authorization: `Bearer ${await mintToken()}` };
+			const plan = (await (await request.get(api("templates"), { headers })).json()).templates[0];
+			const planExercises = [...new Set(plan.groups.flatMap((g) => g.exercises.map((e) => e.id)))];
+			expect(planExercises.length).toBeGreaterThan(1);
 
-			const planRows = await page.locator(".check-row").count();
-			await page.locator(".check-row").first().click();
-			await expect.poll(() => page.locator(".ex").count()).toBe(1);
-			await expect(page.locator(".checklist .block-count")).toContainText(`1/${planRows}`);
+			const planRow = page.locator(".sheet .row").first();
+			await page.getByRole("button", { name: "Plan", exact: true }).click();
+			await expect(planRow).toBeVisible();
+			await expect(planRow).toContainText(`${planExercises.length} exercises`);
+			await expect(page.locator(".pick")).toHaveCount(0);
+
+			await planRow.click();
+			await expect(page.locator(".pick")).toHaveCount(planExercises.length);
+			await expect(page.locator(".pick.ticked")).toHaveCount(0);
+			await expect(planRow).toContainText(`0/${planExercises.length}`);
+
+			await page.locator(".pick").first().click();
+			await expect(page.locator(".ex")).toHaveCount(1);
+			await expect(page.locator(".pick.ticked")).toHaveCount(1);
+			await expect(planRow).toContainText(`1/${planExercises.length}`);
+
+			// The sheet stays open so a session can be assembled one box at a time.
+			await page.locator(".pick").nth(1).click();
+			await expect(page.locator(".ex")).toHaveCount(2);
+
+			// Nothing is logged under these two, so un-ticking removes without asking.
+			await page.locator(".pick.ticked").first().click();
+			await expect(page.locator(".ex")).toHaveCount(1);
+			await expect(page.locator(".pick.ticked")).toHaveCount(1);
+
+			// The ticks follow the day, not the trip through the sheet: reopen and they are
+			// still where the day actually left them. The plan stays expanded while the sheet
+			// remembers it, so the click only expands it when it happens to be closed.
+			await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
+			await page.getByRole("button", { name: "Plan", exact: true }).click();
+			if (!(await page.locator(".pick").count())) await planRow.click();
+			await expect(page.locator(".pick")).toHaveCount(planExercises.length);
+			await expect(page.locator(".pick.ticked")).toHaveCount(1);
+			await expect(planRow).toContainText(`1/${planExercises.length}`);
+			await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
 
 			const first = page.locator(".ex").first();
 			await expect(first).toBeVisible();
