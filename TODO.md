@@ -392,6 +392,15 @@ breakdown, rep-max grid. What the tab still cannot do is in *Follow-ups from usi
 
 ### Also worth doing, in rough order of "it bites you first"
 
+- [x] 0. Create an exercise — `21ff49c`. The endpoint existed; no client ever called it, so the
+      library was frozen at whatever the import brought in. `UNIQUE(user_id, name)` is
+      **case-sensitive**, so `Lat pulldown` / `Lat Pulldown` would be two exercises each holding
+      half your records — checked server-side on `LOWER(TRIM(name))`, index kept as the race
+      guard. Zero such collisions in the 114 rows today, so no merge tool.
+      — also fixed: the day picker's sheet had no mobile bottom reserve, so a short list sat
+        under the fixed bottom nav and could not be tapped at all.
+      — schema fix that would remove the client check: `COLLATE NOCASE` on the unique index,
+        which needs a migration over the live table.
 - [ ] A. Production smoke test. Everything so far has been verified against **vite dev**; the
       shippable shape is `npm run build` + `node server.js` (adapter-node) with the websocket
       mounted by the server rather than proxied by vite. Run the whole suite against that.
