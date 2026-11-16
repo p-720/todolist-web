@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import Database from "better-sqlite3";
+import dayjs from "dayjs";
 import path from "node:path";
 import { signUserToken } from "../auth-server.js";
 
@@ -84,6 +85,74 @@ function localDate(days) {
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+function openDb(readonly) {
+	return new Database(DB_PATH, readonly ? { readonly: true, fileMustExist: true } : undefined);
+}
+
+// The newest month the imported history actually trained in, ignoring anything ahead of
+// today: that is the month the grid is expected to open on, and any day in it can be
+// tapped without arrowing anywhere.
+function latestTrainedMonth() {
+	const db = openDb(true);
+	const row = db
+		.prepare(
+			"SELECT MAX(s.date) AS d FROM workout_sets s JOIN users u ON u.id = s.user_id WHERE u.username = ? AND s.date <= date('now', 'localtime')",
+		)
+		.get(TEST_USER);
+	db.close();
+	return row.d.substring(0, 7);
+}
+
+// Days the imported history has in `month` (YYYY-MM), newest first. Read from the file so
+// the grid is checked against the data rather than against the endpoint it draws from.
+function monthDays(month) {
+	const db = openDb(true);
+	const rows = db
+		.prepare(
+			`SELECT s.date, COUNT(*) AS sets, COUNT(DISTINCT s.exercise_id) AS exercises,
+                 SUM(s.weight_kg * s.reps) AS volume
+            FROM workout_sets s JOIN users u ON u.id = s.user_id
+           WHERE u.username = ? AND substr(s.date, 1, 7) = ?
+           GROUP BY s.date
+           ORDER BY s.date DESC`,
+		)
+		.all(TEST_USER, month);
+	db.close();
+	return rows;
+}
+
+// The heaviest day ever logged, which is what `maxVolume` is supposed to be measured against.
+function allTimeHeaviestDay() {
+	const db = openDb(true);
+	const row = db
+		.prepare(
+			`SELECT s.date, SUM(s.weight_kg * s.reps) AS volume
+            FROM workout_sets s JOIN users u ON u.id = s.user_id
+           WHERE u.username = ?
+           GROUP BY s.date
+           ORDER BY volume DESC
+           LIMIT 1`,
+		)
+		.get(TEST_USER);
+	db.close();
+	return row;
+}
+
+const monthLabel = (month) => dayjs(`${month}-01`).format("MMMM YYYY");
+
+// Same grouping the tooltip uses, spelled out here so a change to the format has to be
+// noticed in two places rather than one.
+const grouped = (value) => String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+
+// One arrow, one month: `month` is what the caller believes is on screen, and the header
+// has to say the next one after the click.
+async function shiftMonth(page, month, delta) {
+	const to = dayjs(`${month}-01`).add(delta, "month");
+	await page.getByRole("button", { name: delta < 0 ? "Previous month" : "Next month" }).click();
+	await expect(page.locator(".month-title")).toHaveText(to.format("MMMM YYYY"));
+	return to.format("YYYY-MM");
+}
+
 // An exercise only lists in the library once it has a set behind it, so the editor tests
 // need one on the books - on a date ahead of everything, which wipeDay then removes
 // wholesale, session and all.
@@ -147,12 +216,17 @@ async function pruneUncategorised(createdByThisRun) {
 	db.close();
 }
 
+// Mirrors the app's own plural, so a tooltip assertion reads like the tooltip.
+function plural(n, word) {
+	return `${n} ${word}${n === 1 ? "" : word.endsWith("s") ? "es" : "s"}`;
+}
+
 test.describe("Workout tab", () => {
 	test.beforeEach(async ({ page, request }) => {
 		await signIn(page, request);
 	});
 
-	test("history shows the imported totals and day rows", async ({ page, request }) => {
+	test("history shows the imported totals and the month's day rows", async ({ page, request }) => {
 		const summary = await (await request.get(api("stats?type=summary"), { headers: { Authorization: `Bearer ${await mintToken()}` } })).json();
 		expect(summary.sets).toBeGreaterThan(0);
 
@@ -164,13 +238,93 @@ test.describe("Workout tab", () => {
 		await expect(page.getByText(String(summary.sets), { exact: true })).toBeVisible();
 		await expect(page.getByText(String(summary.days), { exact: true })).toBeVisible();
 
-		const firstDay = summary.first_date;
+		// The list is scoped to the month the grid is showing, so its row count is that
+		// month's trained-day count and the paging button it replaces is gone.
+		const month = latestTrainedMonth();
+		await expect(page.locator(".month-title")).toHaveText(monthLabel(month));
+		await expect(page.locator(".day-row")).toHaveCount(monthDays(month).length);
 		await expect(page.locator(".day-row").first()).toContainText(/sets?/);
-		// Older sessions pages in on demand, and the cursor must not re-show what is already listed.
-		const before = await page.locator(".day-row").count();
-		await page.getByRole("button", { name: "Older sessions" }).click();
-		await expect.poll(() => page.locator(".day-row").count()).toBeGreaterThan(before);
-		expect(firstDay).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+		await expect(page.getByRole("button", { name: "Older sessions" })).toHaveCount(0);
+		expect(summary.first_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+	});
+
+	test("history grid: a coloured cell per imported day, arrows move the month, a cell opens its day", async ({ page }) => {
+		// The newest month with data is where the grid lands on first paint, so the test
+		// needs no navigation to find a cell to tap. Its heaviest day is the one it taps.
+		const month = latestTrainedMonth();
+		const days = monthDays(month);
+		expect(days.length).toBeGreaterThan(0);
+		const day = days.reduce((a, b) => (b.volume > a.volume ? b : a));
+
+		await openWorkout(page);
+		await page.getByRole("button", { name: "History" }).click();
+		await expect(page.locator(".month-title")).toHaveText(monthLabel(month));
+		// Monday first: the first number of the month sits under "Mon" when the month
+		// starts on one, so the header's column order is what the grid is drawn with.
+		await expect(page.locator(".week-days span")).toHaveText(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
+		// Untrained days are not buttons, so the grid only holds the tab stops it can act on.
+		await expect(page.locator(".cells button")).toHaveCount(days.length);
+
+		const cell = page.locator(`.cell.trained[data-date="${day.date}"]`);
+		await expect(cell).toHaveText(String(Number(day.date.substring(8))));
+		await expect(cell).toHaveClass(/(^|\s)trained l[1-5](\s|$)/);
+		// Coloured for real, not just marked up as coloured: the fill has to differ from a
+		// day with nothing logged.
+		const painted = (locator) => locator.evaluate((el) => getComputedStyle(el).backgroundColor);
+		expect(await painted(cell)).not.toBe(await painted(page.locator(".cells .cell:not(.trained)").first()));
+		await expect(cell).toHaveAttribute(
+			"title",
+			`${dayjs(day.date).format("D MMM YYYY")} — ${grouped(day.volume)} kg · ${plural(day.sets, "set")} · ${plural(day.exercises, "exercise")}`,
+		);
+
+		// One arrow moves the month, and the list below moves with it.
+		const earlier = await shiftMonth(page, month, -1);
+		await expect(page.locator(".day-row")).toHaveCount(monthDays(earlier).length);
+		await shiftMonth(page, earlier, 1);
+		await expect(page.locator(".day-row")).toHaveCount(days.length);
+
+		// Keyboard path: cells are real buttons, so tabbing reaches one and Enter is the tap.
+		for (let i = 0; i < 30; i++) {
+			await page.keyboard.press("Tab");
+			if (await page.evaluate(() => document.activeElement?.matches(".cell.trained"))) break;
+		}
+		const focused = page.locator(":focus");
+		await expect(focused).toHaveClass(/cell trained/);
+		// The app's own accent, not the browser default: the ring has to read over a filled tile.
+		await expect(focused).toHaveCSS("outline-color", "rgb(180, 190, 254)");
+		const opened = await focused.evaluate((el) => el.dataset.date);
+		await page.keyboard.press("Enter");
+		await expect(page.locator(".day-head .date")).toContainText(dayjs(opened).format("ddd D MMM YYYY"));
+		await page.getByRole("button", { name: "History" }).click();
+		await expect(page.locator(".month-title")).toHaveText(monthLabel(month));
+
+		// Tapping the cell lands on that day with its sets, which is the whole point of
+		// replacing the scroll-to-a-month hunt.
+		await cell.click();
+		await expect(page.locator(".day-head .date")).toContainText(dayjs(day.date).format("ddd D MMM YYYY"));
+		await expect(page.locator(".ex")).toHaveCount(day.exercises);
+		await expect(page.locator(".set-row")).toHaveCount(day.sets);
+		await page.screenshot({ path: "/tmp/month-day-view.png" });
+	});
+
+	test("calendar colours use one all-time scale, not the month's own", async ({ request }) => {
+		const headers = { Authorization: `Bearer ${await mintToken()}` };
+		const heaviest = allTimeHeaviestDay();
+		const home = heaviest.date.substring(0, 7);
+		const shown = await (await request.get(api(`stats?type=calendar&month=${home}`), { headers })).json();
+		const elsewhere = await (await request.get(api(`stats?type=calendar&month=${latestTrainedMonth()}`), { headers })).json();
+
+		// The scale field is global by design: if it were per month, every cell would
+		// recolour the moment you arrowed, and the grid would stop meaning anything.
+		expect(shown.month).toBe(home);
+		expect(elsewhere.month).not.toBe(home);
+		expect(elsewhere.maxVolume).toBe(shown.maxVolume);
+		expect(Math.round(shown.maxVolume)).toBe(Math.round(heaviest.volume));
+
+		// A month nobody trained in comes back as that month with no rows, rather than
+		// quietly substituting a month that has some.
+		const empty = await (await request.get(api("stats?type=calendar&month=2019-03"), { headers })).json();
+		expect(empty).toMatchObject({ month: "2019-03", days: [] });
 	});
 
 	test("records list derived PRs, exercise detail renders graph + rep maxes", async ({ page }) => {

@@ -696,39 +696,108 @@ export function getWorkoutHistory(userId, { limit = 30, before } = {}) {
 		)
 		.all(...args, limit);
 
-	// Category colours per day drive the month strip's dots; fetching them in one
-	// query beats the N+1 the habit stats route lives with.
-	const ids = days.map((d) => d.id);
-	const dots = new Map();
-	if (ids.length) {
-		const rows = db
-			.prepare(
-				`SELECT se.session_id, c.id AS category_id, c.color, c.name, COUNT(s.id) AS sets
-             FROM session_exercises se
-             JOIN workout_sets s ON s.session_exercise_id = se.id
-             JOIN exercises e ON e.id = se.exercise_id
-             JOIN exercise_categories c ON c.id = e.category_id
-            WHERE se.session_id IN (${ids.map(() => "?").join(",")})
-            GROUP BY se.session_id, c.id
-            ORDER BY sets DESC`,
-			)
-			.all(...ids);
-		for (const r of rows) {
-			if (!dots.has(r.session_id)) dots.set(r.session_id, []);
-			dots.get(r.session_id).push(r);
-		}
-	}
+	const dots = dotsBySession(db, days.map((d) => d.id));
 
 	return days.map((d) => ({
 		...d,
 		volume: round2(d.volume),
-		categories: (dots.get(d.id) ?? []).slice(0, 3).map((c) => ({
-			id: c.category_id,
-			name: c.name,
-			color: c.color,
-			sets: c.sets,
-		})),
+		categories: (dots.get(d.id) ?? []).slice(0, 3),
 	}));
+}
+
+// Category colours per day drive the dots on every day row the app draws. One GROUP BY
+// over the days being shown, shared by history and calendar rather than forked per endpoint.
+function dotsBySession(db, sessionIds) {
+	const dots = new Map();
+	if (!sessionIds.length) return dots;
+	const rows = db
+		.prepare(
+			`SELECT se.session_id, c.id AS category_id, c.color, c.name, COUNT(s.id) AS sets
+             FROM session_exercises se
+             JOIN workout_sets s ON s.session_exercise_id = se.id
+             JOIN exercises e ON e.id = se.exercise_id
+             JOIN exercise_categories c ON c.id = e.category_id
+            WHERE se.session_id IN (${sessionIds.map(() => "?").join(",")})
+            GROUP BY se.session_id, c.id
+            ORDER BY sets DESC`,
+		)
+		.all(...sessionIds);
+	for (const r of rows) {
+		if (!dots.has(r.session_id)) dots.set(r.session_id, []);
+		dots.get(r.session_id).push({ id: r.category_id, name: r.name, color: r.color, sets: r.sets });
+	}
+	return dots;
+}
+
+// Next month's first day. `month` is validated YYYY-MM by the caller, so the bound is
+// string math rather than a Date — a Date would roll to UTC and can name the wrong month.
+function nextMonthStart(month) {
+	const year = Number(month.slice(0, 4));
+	const number = Number(month.slice(5, 7));
+	return number === 12 ? `${year + 1}-01-01` : `${year}-${String(number + 1).padStart(2, "0")}-01`;
+}
+
+// Where the grid lands when no month was asked for: the newest month that actually has
+// a set in it, so the History tab never opens on an empty month for anyone who took a
+// week off.
+function latestTrainedMonth(db, userId) {
+	const last = db.prepare("SELECT MAX(date) AS d FROM workout_sets WHERE user_id = ?").get(userId)?.d;
+	return last ? String(last).substring(0, 7) : null;
+}
+
+// One scalar, over every day ever logged — see getWorkoutCalendar for why it is not
+// measured per month.
+function maxDailyVolume(db, userId) {
+	const row = db
+		.prepare(
+			`SELECT COALESCE(MAX(day_volume), 0) AS n FROM (
+             SELECT COALESCE(SUM(s.weight_kg * s.reps), 0) AS day_volume
+               FROM workout_sessions ws
+               JOIN session_exercises se ON se.session_id = ws.id
+               JOIN workout_sets s ON s.session_exercise_id = se.id
+              WHERE ws.user_id = ?
+              GROUP BY ws.id
+           )`,
+		)
+		.get(userId);
+	return round2(row?.n ?? 0);
+}
+
+// The History tab's month grid: one row per trained day, nothing for the days you did
+// not train. `maxVolume` is measured across ALL history on purpose — a per-month maximum
+// would repaint every cell in every month you arrowed back to, which is the one thing a
+// colour scale cannot do.
+export function getWorkoutCalendar(userId, { month } = {}) {
+	const db = getDb();
+	const target = month || latestTrainedMonth(db, userId);
+	if (!target) return { month: null, maxVolume: 0, days: [] };
+
+	const days = db
+		.prepare(
+			`SELECT ws.id, ws.date, COUNT(s.id) AS set_count, COUNT(DISTINCT s.exercise_id) AS exercise_count,
+                COALESCE(SUM(s.weight_kg * s.reps), 0) AS volume
+           FROM workout_sessions ws
+           JOIN session_exercises se ON se.session_id = ws.id
+           JOIN workout_sets s ON s.session_exercise_id = se.id
+          WHERE ws.user_id = ? AND ws.date >= ? AND ws.date < ?
+          GROUP BY ws.id
+          ORDER BY ws.date DESC`,
+		)
+		.all(userId, `${target}-01`, nextMonthStart(target));
+
+	const dots = dotsBySession(db, days.map((d) => d.id));
+
+	return {
+		month: target,
+		maxVolume: maxDailyVolume(db, userId),
+		days: days.map((d) => ({
+			date: d.date,
+			volume: round2(d.volume),
+			set_count: d.set_count,
+			exercise_count: d.exercise_count,
+			categories: (dots.get(d.id) ?? []).slice(0, 3),
+		})),
+	};
 }
 
 export function getWorkoutSummary(userId) {

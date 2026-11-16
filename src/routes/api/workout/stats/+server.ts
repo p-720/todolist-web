@@ -2,6 +2,7 @@ import { json } from "@sveltejs/kit";
 import {
 	getExerciseOverview,
 	getRepMaxGrid,
+	getWorkoutCalendar,
 	getWorkoutHistory,
 	getWorkoutPBs,
 	getWorkoutSummary,
@@ -24,6 +25,14 @@ export async function GET({ url, request }) {
 					before: url.searchParams.get("before") || undefined,
 				}),
 			);
+
+		case "calendar": {
+			const month = url.searchParams.get("month");
+			// Absent means "whatever month has data in it"; a made-up one would come back
+			// looking like an empty month, which reads as the user's history having gone.
+			if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return json({ error: "bad month" }, { status: 400 });
+			return json(getWorkoutCalendar(user.id, { month: month || undefined }));
+		}
 
 		case "pb":
 			return json(getWorkoutPBs(user.id, { limit: Number(url.searchParams.get("limit")) || 40 }));

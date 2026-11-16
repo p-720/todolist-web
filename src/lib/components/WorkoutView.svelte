@@ -13,9 +13,12 @@
   // Empty until mounted: the day is a calendar date, and computing it during SSR would
   // pick the server's timezone and then flash a different day on hydration.
   let dayDate = '';
+  let today = '';
   let summary = null;
-  let history = [];
-  let historyCursor = null;
+  // The History tab's grid: `{ month, maxVolume, days }`. maxVolume is the all-time
+  // daily maximum, which is what stops the colours reshuffling between months.
+  let calendar = { month: null, maxVolume: 0, days: [] };
+  let calMonth = '';
   let pbs = { events: [], leaders: [] };
   let exercises = [];
   let categories = [];
@@ -47,16 +50,14 @@
   async function loadAll() {
     try {
       error = '';
-      const [summaryRes, historyRes, pbRes, exerciseRes, categoryRes] = await Promise.all([
+      const [summaryRes, pbRes, exerciseRes, categoryRes] = await Promise.all([
         getJson('stats?type=summary'),
-        getJson('stats?type=history&limit=30'),
         getJson('stats?type=pb'),
         getJson('exercises?orderBy=recent'),
         getJson('categories'),
+        loadCalendar(),
       ]);
       summary = summaryRes;
-      history = historyRes;
-      historyCursor = historyRes.length ? historyRes[historyRes.length - 1].date : null;
       pbs = pbRes;
       exercises = exerciseRes;
       categories = categoryRes;
@@ -68,15 +69,29 @@
     }
   }
 
-  async function loadMore() {
-    if (!historyCursor) return;
-    const more = await getJson(`stats?type=history&limit=30&before=${historyCursor}`);
-    if (more.length) {
-      history = [...history, ...more];
-      historyCursor = more[more.length - 1].date;
-    } else {
-      historyCursor = null;
+  // Generation guard, same as the day view: fast arrow tapping fires these together and
+  // an older month's answer would otherwise land last and repaint the grid you left.
+  let calendarSeq = 0;
+
+  async function loadCalendar() {
+    const seq = ++calendarSeq;
+    try {
+      // `month` is left off on the first paint so the server can land the grid on the
+      // newest month that has data. Afterwards it always echoes the month on screen.
+      const res = await getJson(`stats?type=calendar${calMonth ? `&month=${calMonth}` : ''}`);
+      if (seq !== calendarSeq) return;
+      calendar = res;
+      calMonth = res.month || '';
+    } catch (e) {
+      if (seq !== calendarSeq) return;
+      error = 'Could not load that month.';
+      console.error(e);
     }
+  }
+
+  function shiftMonth(delta) {
+    calMonth = dayjs(`${calMonth}-01`).add(delta, 'month').format('YYYY-MM');
+    loadCalendar();
   }
 
   async function loadExercises() {
@@ -155,6 +170,55 @@
     return `${Math.round((value || 0) * 100) / 100} kg`;
   }
 
+  // Grouped, unlike kg(): a month grid's tooltips reach six digits, where "128600 kg" is
+  // unreadable at a glance.
+  function grouped(value) {
+    return String(Math.round(value || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  }
+
+  function cellTitle(day) {
+    return `${dayjs(day.date).format('D MMM YYYY')} — ${grouped(day.volume)} kg · ${plural(day.set_count, 'set')} · ${plural(day.exercise_count, 'exercise')}`;
+  }
+
+  const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+  // Five steps over the all-time maximum, compressed by a cube root: the daily volumes
+  // run 8 → 2310 kg, so a linear step leaves three quarters of days in the palest band.
+  function level(volume, maxVolume) {
+    if (!(maxVolume > 0)) return 1;
+    return Math.min(5, Math.max(1, Math.ceil(Math.pow(volume / maxVolume, 1 / 3) * 5)));
+  }
+
+  // Monday first, everywhere this app starts a week (the importer seeds
+  // workout_week_start=monday). Days with nothing to open get no button at all, so the
+  // grid only holds the tab stops it can act on.
+  function monthCells(month, days, todayStr) {
+    if (!month) return [];
+    const first = dayjs(`${month}-01`);
+    const lead = (first.day() + 6) % 7;
+    const length = first.daysInMonth();
+    const byDate = new Map(days.map((d) => [d.date, d]));
+    const out = [];
+    for (let i = 0; i < lead + length; i++) {
+      const n = i + 1 - lead;
+      if (n < 1) {
+        out.push({ key: `lead-${i}`, n: '', inMonth: false, entry: null });
+        continue;
+      }
+      const date = `${month}-${String(n).padStart(2, '0')}`;
+      // A future day's row stays out of the grid: there is nothing there to open yet.
+      out.push({ key: date, n, inMonth: true, entry: date <= todayStr ? byDate.get(date) ?? null : null });
+    }
+    return out;
+  }
+
+  $: cells = monthCells(calMonth, calendar.days, today);
+  $: monthTitle = calMonth ? dayjs(`${calMonth}-01`).format('MMMM YYYY') : '';
+  // The history is the floor, today is the ceiling: an arrow into an empty month you have
+  // not reached yet would just be a grid with nothing to tap.
+  $: canPrev = !!calMonth && (!summary?.first_date || calMonth > String(summary.first_date).substring(0, 7));
+  $: canNext = !!calMonth && !!today && calMonth < today.substring(0, 7);
+
   function dayLabel(date) {
     return dayjs(date).format('ddd D MMM YYYY');
   }
@@ -172,6 +236,7 @@
 
   onMount(() => {
     dayDate = dayjs().format('YYYY-MM-DD');
+    today = dayDate;
     loadAll();
     window.addEventListener('sync:workouts', onSync);
     return () => window.removeEventListener('sync:workouts', onSync);
@@ -313,25 +378,52 @@
         <WorkoutDay bind:date={dayDate} onOpenExercise={openExercise} />
       {/if}
     {:else if view === 'history'}
-      <div class="card-grid cols">
-      {#each history as day}
-        <article class="card day-row clickable" role="button" tabindex="0" on:click={() => openDay(day.date)} on:keydown={(e) => e.key === 'Enter' && openDay(day.date)}>
-          <div class="day-top">
-            <span class="day-date">{dayLabel(day.date)}</span>
-            <span class="day-volume">{kg(day.volume)}</span>
-          </div>
-          <div class="day-meta">
-            <span>{plural(day.set_count, 'set')}</span>
-            <span>{plural(day.exercise_count, 'exercise')}</span>
-            {#each day.categories as cat}
-              <span class="dot" style="background: {cat.color}" title={`${cat.name}: ${cat.sets} sets`}></span>
-            {/each}
-          </div>
-        </article>
-      {/each}
-      </div>
-      {#if historyCursor}
-        <button class="more" on:click={loadMore}>Older sessions</button>
+      <section class="card month">
+        <div class="month-head">
+          <button class="arrow" on:click={() => shiftMonth(-1)} disabled={!canPrev} aria-label="Previous month">‹</button>
+          <h2 class="month-title">{monthTitle}</h2>
+          <button class="arrow" on:click={() => shiftMonth(1)} disabled={!canNext} aria-label="Next month">›</button>
+        </div>
+        <div class="week-days">
+          {#each WEEKDAYS as label}
+            <span>{label}</span>
+          {/each}
+        </div>
+        <div class="cells">
+          {#each cells as cell (cell.key)}
+            {#if cell.entry}
+              <button
+                class="cell trained l{level(cell.entry.volume, calendar.maxVolume)}"
+                data-date={cell.entry.date}
+                title={cellTitle(cell.entry)}
+                on:click={() => openDay(cell.entry.date)}
+              >{cell.n}</button>
+            {:else}
+              <span class="cell" class:pad={!cell.inMonth}>{cell.n}</span>
+            {/if}
+          {/each}
+        </div>
+      </section>
+      {#if !calendar.days.length}
+        <p class="note">Nothing logged in this month.</p>
+      {:else}
+        <div class="card-grid cols">
+        {#each calendar.days as day (day.date)}
+          <article class="card day-row clickable" role="button" tabindex="0" on:click={() => openDay(day.date)} on:keydown={(e) => e.key === 'Enter' && openDay(day.date)}>
+            <div class="day-top">
+              <span class="day-date">{dayLabel(day.date)}</span>
+              <span class="day-volume">{kg(day.volume)}</span>
+            </div>
+            <div class="day-meta">
+              <span>{plural(day.set_count, 'set')}</span>
+              <span>{plural(day.exercise_count, 'exercise')}</span>
+              {#each day.categories as cat}
+                <span class="dot" style="background: {cat.color}" title={`${cat.name}: ${cat.sets} sets`}></span>
+              {/each}
+            </div>
+          </article>
+        {/each}
+        </div>
       {/if}
     {:else if view === 'pbs'}
       <p class="section-title">Recent records</p>
@@ -853,6 +945,113 @@
     flex-shrink: 0;
   }
 
+  .month-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+
+  /* The day view's arrows, from the same palette: the two cards are navigating the same
+     calendar and should not look like two different controls. */
+  .arrow {
+    flex: none;
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: #2a2e3f;
+    border: 1px solid #363a4f;
+    color: #cdd6f4;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    transition: color 150ms, border-color 150ms;
+  }
+
+  .arrow:hover:not(:disabled) {
+    color: #b4befe;
+    border-color: #45475a;
+  }
+
+  /* Muted rather than hidden, so the end of your history is visible where you hit it. */
+  .arrow:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+
+  .month-title {
+    flex: 1;
+    min-width: 0;
+    text-align: center;
+    color: #e6e9f5;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .week-days,
+  .cells {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 4px;
+  }
+
+  .week-days {
+    margin-bottom: 4px;
+  }
+
+  .week-days span {
+    text-align: center;
+    color: #6c7086;
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .cell {
+    min-height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: 8px;
+    /* A day with nothing logged is still a square of the grid, so it gets the panel fill
+       every other in-app tile uses; without it the grid reads as a list of green blobs. */
+    background: #2a2e3f;
+    color: #6c7086;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Days belonging to a neighbouring month have no number and no square at all. */
+  .cell.pad {
+    background: transparent;
+  }
+
+  .cell.trained {
+    color: #cdd6f4;
+    font-weight: 600;
+    cursor: pointer;
+    transition: filter 150ms;
+  }
+
+  .cell.trained:hover {
+    filter: brightness(1.25);
+  }
+
+  /* A pale fill over a pale number makes the focus ring hard to see, so the ring is drawn
+     in the app's own accent instead of the browser default. */
+  .cell.trained:focus-visible {
+    outline: 2px solid #b4befe;
+    outline-offset: 2px;
+  }
+
+  /* Text goes dark over the top steps: the fills are light enough there that #cdd6f4
+     numbers stop reading. */
+  .cell.l1 { background: #a6e3a12e; }
+  .cell.l2 { background: #a6e3a147; }
+  .cell.l3 { background: #a6e3a161; }
+  .cell.l4 { background: #a6e3a17a; color: #1e1e2e; }
+  .cell.l5 { background: #a6e3a1a8; color: #1e1e2e; }
+
   .table {
     display: flex;
     flex-direction: column;
@@ -931,22 +1130,6 @@
     font-weight: 500;
   }
 
-  .more {
-    width: 100%;
-    min-height: 44px;
-    background: #2a2e3f;
-    border: 1px solid #363a4f;
-    border-radius: 10px;
-    color: #b4befe;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  .more:hover {
-    border-color: #b4befe;
-  }
-
   @media (min-width: 900px) {
     .card {
       border-color: #2f3347;
@@ -973,6 +1156,28 @@
       /* without this the metrics bar refuses to shrink below its labels and pushes
          the range chips off the right edge of the card */
       min-width: 0;
+    }
+
+    .month-head {
+      margin-bottom: 12px;
+    }
+
+    .arrow {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+    }
+
+    /* Cells keep the same 7 columns but get room to be read as tiles rather than as a
+       dense table of numbers. */
+    .week-days,
+    .cells {
+      gap: 6px;
+    }
+
+    .cell {
+      min-height: 46px;
+      font-size: 14px;
     }
   }
 </style>
