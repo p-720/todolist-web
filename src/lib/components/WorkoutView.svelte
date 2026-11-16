@@ -53,12 +53,15 @@
   let categoriesOpen = false;
   let createOpen = false;
   let range = 'all';
-  let metric = 'maxWeight';
+  let metric = 'volume';
 
+  // Volume leads because it is what the month grid, the weekly bars and the donut already
+  // measure - the drill-down used to open on max weight, which made the same exercise read
+  // two different ways depending on which card you came in through.
   const METRICS = [
+    { key: 'volume', label: 'Volume', suffix: ' kg', color: '#a6e3a1' },
     { key: 'maxWeight', label: 'Max weight', suffix: ' kg', color: '#b4befe' },
     { key: 'bestE1rm', label: 'Est. 1RM', suffix: ' kg', color: '#cba6f7' },
-    { key: 'volume', label: 'Volume', suffix: ' kg', color: '#a6e3a1' },
     { key: 'maxReps', label: 'Max reps', suffix: '', color: '#fab387' },
   ];
   const RANGES = ['1m', '3m', '6m', '1y', 'all'];
