@@ -4,6 +4,7 @@
   import { base } from '$app/paths';
   import WorkoutGraph from '$lib/components/WorkoutGraph.svelte';
   import WorkoutBreakdown from '$lib/components/WorkoutBreakdown.svelte';
+  import WorkoutRepMaxGrid from '$lib/components/WorkoutRepMaxGrid.svelte';
   import WorkoutDay from '$lib/components/WorkoutDay.svelte';
   import ExerciseEditor from '$lib/components/ExerciseEditor.svelte';
   import CategoryManager from '$lib/components/CategoryManager.svelte';
@@ -27,6 +28,15 @@
   // A category chip is a filter, not a label. The library is 114 rows deep, and
   // "show me chest" is the only way anyone finds anything in it.
   let categoryFilter = null;
+  // The Records tab's rep-max grid keeps its own chips and its own logged/estimated
+  // switch: library and grid are different screens, and sharing one filter would make
+  // "show me chest" here rewrite the list over there.
+  let repmax = [];
+  let gridCategory = null;
+  let gridEstimated = false;
+  // Both ladders stop at the same rep count, or the grid and the exercise card would
+  // disagree about where the ladder ends.
+  const LADDER_CAP = 12;
 
   let openExerciseId = null;
   let overview = null;
@@ -79,6 +89,7 @@
         getJson('categories'),
         loadCalendar(),
         loadAnalysis(),
+        loadRepMaxGrid(),
       ]);
       summary = summaryRes;
       pbs = pbRes;
@@ -145,6 +156,36 @@
     await loadAnalysis();
   }
 
+  // Generation guard again: the chips and the estimated toggle answer faster than the
+  // user stops clicking them, and a late grid would repaint the screen the user left.
+  let repmaxSeq = 0;
+
+  async function loadRepMaxGrid() {
+    const seq = ++repmaxSeq;
+    try {
+      const res = await getJson(
+        `stats?type=repmax${gridCategory ? `&categoryId=${gridCategory}` : ''}${gridEstimated ? '&estimated=1' : ''}`,
+      );
+      if (seq !== repmaxSeq) return;
+      repmax = res;
+    } catch (e) {
+      if (seq !== repmaxSeq) return;
+      error = 'Could not load the rep max grid.';
+      console.error(e);
+    }
+  }
+
+  async function filterGridCategory(id) {
+    gridCategory = gridCategory === id ? null : id;
+    await loadRepMaxGrid();
+  }
+
+  async function setGridEstimated(next) {
+    if (gridEstimated === next) return;
+    gridEstimated = next;
+    await loadRepMaxGrid();
+  }
+
   // Weeks the bar chart is drawn from. Every bucket carries all three metrics, so
   // switching metric is a repaint and not a second request.
   $: weekPoints = analysisWeeks.map((w) => ({ date: w.week_start, value: w[aMetric] || 0 }));
@@ -174,11 +215,15 @@
     try {
       // A rename or a recolour moves the donut's labels and slices, so the analysis cards
       // refresh with the library rather than going stale under a card that did not move.
-      [exercises, categories] = await Promise.all([loadExercises(), loadCategories(), loadAnalysis()]);
+      [exercises, categories] = await Promise.all([loadExercises(), loadCategories(), loadAnalysis(), loadRepMaxGrid()]);
       // A chip filtering on a category that has just been deleted would list nothing.
       if (categoryFilter && !categories.some((c) => c.id === categoryFilter)) {
         categoryFilter = null;
         exercises = await loadExercises();
+      }
+      if (gridCategory && !categories.some((c) => c.id === gridCategory)) {
+        gridCategory = null;
+        await loadRepMaxGrid();
       }
       await reloadExercise();
     } catch (e) {
@@ -277,6 +322,11 @@
 
   $: activeMetric = METRICS.find((m) => m.key === metric) || METRICS[0];
 
+  // Twelve tiles is what the drill-down card holds without turning into a wall; the note
+  // under it names the rep counts left off the screen rather than hiding them.
+  $: ladderRows = (overview?.repMax.rows ?? []).slice(0, LADDER_CAP);
+  $: ladderCapped = (overview?.repMax.maxReps ?? 0) > LADDER_CAP;
+
   function onSync() {
     loadAll();
     reloadExercise();
@@ -373,14 +423,17 @@
         {#if overview.repMax.rows.length}
           <p class="section-title">Rep maxes</p>
           <div class="repmax">
-            {#each overview.repMax.rows as row}
+            {#each ladderRows as row (row.reps)}
               <div class="repmax-cell" class:faded={row.superseded} title={row.date}>
                 <span class="repmax-reps">{row.reps}RM</span>
                 <span class="repmax-weight">{Math.round(row.weight * 100) / 100}</span>
               </div>
             {/each}
           </div>
-          <p class="note">{kg(overview.repMax.bestE1rm)} best estimated 1RM · heaviest observed {overview.repMax.maxReps} reps</p>
+          <p class="note">
+            {kg(overview.repMax.bestE1rm)} best estimated 1RM · heaviest observed {overview.repMax.maxReps} reps
+            {#if ladderCapped}· 1RM–{LADDER_CAP}RM shown{/if}
+          </p>
         {/if}
 
         {#if overview.prs.length}
@@ -547,6 +600,32 @@
           </button>
         {/each}
       </div>
+
+      <p class="section-title">Rep max grid</p>
+      <div class="grid-tools">
+        {#if categories.length}
+          <div class="chips">
+            <button class="chip ghost" class:active={!gridCategory} on:click={() => filterGridCategory(null)}>All</button>
+            {#each categories as cat (cat.id)}
+              <button
+                class="chip"
+                class:active={gridCategory === cat.id}
+                style="background: {cat.color}{gridCategory === cat.id ? '4d' : '26'}; color: {cat.color}"
+                on:click={() => filterGridCategory(cat.id)}>{cat.name}</button>
+            {/each}
+          </div>
+        {/if}
+        <div class="seg grid-estimate">
+          <button class="seg-btn small" class:active={!gridEstimated} on:click={() => setGridEstimated(false)}>Logged</button>
+          <button class="seg-btn small" class:active={gridEstimated} on:click={() => setGridEstimated(true)}>Estimated</button>
+        </div>
+      </div>
+      <WorkoutRepMaxGrid
+        rows={repmax}
+        estimated={gridEstimated}
+        cap={LADDER_CAP}
+        on:open={(e) => openExercise(e.detail)}
+      />
     {:else}
       <div class="lib-bar">
         <button class="ghost-btn" on:click={() => (categoriesOpen = true)}>
@@ -944,6 +1023,32 @@
     font-size: 15px;
     font-weight: 600;
     color: #e6e9f5;
+  }
+
+  /* Chips and the logged/estimated switch share one toolbar: the switch changes the
+     numbers, so splitting them onto two rows puts the cause a scroll away from the
+     effect. Chips take the room left over and wrap on a phone. */
+  .grid-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 2px;
+  }
+
+  .grid-tools .chips {
+    flex: 1;
+    min-width: 0;
+    margin-bottom: 0;
+  }
+
+  /* The switch keeps its labels readable while the chips shrink and wrap around them. */
+  .grid-estimate {
+    flex: none;
+  }
+
+  .grid-estimate .seg-btn {
+    padding: 0 12px;
   }
 
   .pr-list {

@@ -3,7 +3,7 @@ import Database from "better-sqlite3";
 import dayjs from "dayjs";
 import path from "node:path";
 import { signUserToken } from "../auth-server.js";
-import { weekStart } from "../src/lib/workout-math.js";
+import { e1rm, repWeightForE1rm, weekStart } from "../src/lib/workout-math.js";
 
 // The app's only login is a password whose hash is the sole copy of it in the repo, so
 // the spec can't derive it. Instead it mints the same `pomo_token` cookie the login
@@ -272,6 +272,104 @@ async function pruneUncategorised(createdByThisRun) {
 // Mirrors the app's own plural, so a tooltip assertion reads like the tooltip.
 function plural(n, word) {
 	return `${n} ${word}${n === 1 ? "" : word.endsWith("s") ? "es" : "s"}`;
+}
+
+// --- rep max grid -----------------------------------------------------------
+
+// The screen shows 1RM…12RM; the ladder a row can have is capped by the exercise's own
+// top rep count, so both numbers come from the file rather than from the endpoint.
+const GRID_CAP = 12;
+
+const r2 = (value) => Math.round((Number(value) || 0) * 100) / 100;
+
+// How many columns the grid draws: the widest rep count in the file, cut off at the cap.
+function gridColumnCount() {
+	const db = openDb(true);
+	const row = db
+		.prepare(
+			`SELECT MAX(s.reps) AS n FROM workout_sets s
+             JOIN users u ON u.id = s.user_id
+             JOIN exercises e ON e.id = s.exercise_id
+            WHERE u.username = ? AND e.archived_at IS NULL AND s.reps > 0 AND s.weight_kg > 0`,
+		)
+		.get(TEST_USER);
+	db.close();
+	return Math.min(GRID_CAP, row.n);
+}
+
+// The grid's ladder is `max weight among sets with reps >= r` for EVERY r from 1 to the
+// exercise's top rep count — including the counts the user never tested. Worked out here
+// from the file, so the grid is checked against the lifts and not against the endpoint it
+// draws on. The subject is the busiest exercise whose ladder is not one flat number and
+// that has a rep count nobody ever did: the case the fill exists for.
+function gridSubject() {
+	const db = openDb(true);
+	const candidates = db
+		.prepare(
+			`SELECT e.id, e.name, COUNT(s.id) AS sets, MAX(s.reps) AS max_reps
+             FROM exercises e
+             JOIN workout_sets s ON s.exercise_id = e.id
+             JOIN users u ON u.id = s.user_id
+            WHERE u.username = ? AND e.archived_at IS NULL AND s.reps > 0 AND s.weight_kg > 0
+            GROUP BY e.id
+            ORDER BY sets DESC, e.name`,
+		)
+		.all(TEST_USER);
+
+	for (const c of candidates.slice(0, 12)) {
+		const sets = db
+			.prepare("SELECT weight_kg AS weight, reps FROM workout_sets WHERE exercise_id = ? AND reps > 0 AND weight_kg > 0")
+			.all(c.id);
+		const logged = new Set(sets.map((s) => s.reps));
+		const rows = [];
+		for (let r = 1; r <= Math.min(GRID_CAP, c.max_reps); r++) {
+			rows.push({
+				reps: r,
+				weight: r2(Math.max(...sets.filter((s) => s.reps >= r).map((s) => s.weight))),
+				logged: logged.has(r),
+			});
+		}
+		const gap = rows.find((r) => !r.logged);
+		if (gap && rows.some((r) => r.weight !== rows[0].weight)) {
+			db.close();
+			return { ...c, rows, gap, bestE1rm: r2(Math.max(...sets.map((s) => e1rm(s.weight, s.reps)))) };
+		}
+	}
+	db.close();
+	throw new Error("no exercise in the file has both an unlogged rep count and a varying ladder");
+}
+
+async function openRecords(page) {
+	await openWorkout(page);
+	await page.getByRole("button", { name: "Records" }).click();
+}
+
+// Land a Records-tab section with its own title and the grid's header row in view.
+// scrollIntoViewIfNeeded tucks them under the sticky tab bar, which is the part a
+// screenshot of this screen needs.
+async function showSection(page, label) {
+	await page.evaluate((wanted) => {
+		const scroller = document.querySelector(".workout-scroll");
+		const title = [...document.querySelectorAll(".section-title")].find((e) => e.textContent.trim() === wanted);
+		scroller.scrollTop += title.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 70;
+	}, label);
+}
+
+const gridCells = (page, id, extra = "") => page.locator(`.g-cell[data-exercise="${id}"]${extra}`);
+
+// Style assertions compare computed values, and the browser has already turned the
+// category's hex into rgb() by the time the test looks at it.
+function rgbOf(hex) {
+	const n = Number(`0x${hex.slice(1)}`);
+	return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
+}
+
+// The grid scrolls sideways inside itself on a phone; the panels around it must not.
+async function pageOverflow(page) {
+	return page.evaluate(() => {
+		const wide = (el) => el.scrollWidth - el.clientWidth;
+		return Math.max(wide(document.querySelector(".app")), wide(document.querySelector(".workout-scroll")));
+	});
 }
 
 test.describe("Workout tab", () => {
@@ -922,5 +1020,168 @@ test.describe("Workout tab", () => {
 		const name = (await rows.first().locator(".lg-label").textContent()).trim();
 		await rows.first().click();
 		await expect(page.locator(".detail h2")).toHaveText(name);
+	});
+
+	// The FitNotes rep-max grid: rows are the exercises you have logged, columns are rep
+	// counts, and a column exists for every rep count whether or not you ever tested it —
+	// `repMax(r) = max weight among sets with reps >= r`. Asserted against the file.
+	test("rep max grid: one column per rep count down to 1RM, worked out of the file", async ({ page }) => {
+		const subject = gridSubject();
+		await openRecords(page);
+
+		await expect(page.locator(`.g-name[data-exercise="${subject.id}"]`)).toContainText(subject.name);
+		// the grid stays a grid: every row is as wide as the header, and the widths stop at
+		// the cap instead of running to the 26 reps someone did once
+		await expect(gridCells(page, subject.id)).toHaveCount(gridColumnCount());
+		await expect(gridCells(page, subject.id, ".empty")).toHaveCount(gridColumnCount() - subject.rows.length);
+		await expect(gridCells(page, subject.id, ":not(.empty)")).toHaveText(subject.rows.map((r) => String(r.weight)));
+
+		// the cell nobody ever tested: it is there, it carries the heavier higher-rep lift,
+		// and it is faded because that higher rep count already lifted as much
+		const gapCell = page.locator(`.g-cell[data-exercise="${subject.id}"][data-reps="${subject.gap.reps}"]`);
+		await expect(gapCell).toHaveText(String(subject.gap.weight));
+		await expect(gapCell).toHaveClass(/faded/);
+		// and it did not invent anything: a projection is never heavier than the top of
+		// the ladder it was read off
+		expect(subject.gap.weight).toBeLessThanOrEqual(subject.rows[0].weight);
+
+		// what the cap hides is counted, not silently dropped
+		if (subject.max_reps > subject.rows.length) {
+			await expect(page.locator(`.g-name[data-exercise="${subject.id}"] .g-badge`)).toHaveText(`+${subject.max_reps - subject.rows.length}`);
+		}
+		await expect(page.getByText("Faded where a higher rep count has already lifted as much")).toBeVisible();
+		await expect(page.getByText("open it for the rest")).toBeVisible();
+
+		// the row's anchor, which is the same e1RM the exercise card leads with
+		await expect(page.locator(".g-e1rm-head")).toBeVisible();
+		const overview = await (await page.request.get(api(`stats?type=exercise&exerciseId=${subject.id}&range=all`))).json();
+		expect(subject.bestE1rm).toBe(overview.repMax.bestE1rm);
+	});
+
+	test("the estimated switch turns the grid into the e1RM projection", async ({ page }) => {
+		const subject = gridSubject();
+		await openRecords(page);
+		const logged = await gridCells(page, subject.id, ":not(.empty)").allTextContents();
+
+		await page.locator(".grid-estimate").getByRole("button", { name: "Estimated" }).click();
+
+		// At one rep the projection IS the best estimated 1RM, which is the one number here
+		// a test can pin to the file without re-deriving the Brzycki/Epley split
+		await expect(page.locator(`.g-cell[data-exercise="${subject.id}"][data-reps="1"]`)).toHaveText(String(subject.bestE1rm));
+		const projected = await gridCells(page, subject.id, ":not(.empty)").allTextContents();
+		expect(projected).toEqual(subject.rows.map((r) => String(repWeightForE1rm(subject.bestE1rm, r.reps))));
+		expect(projected).not.toEqual(logged);
+		// the difference has to be legible, not just a caption: dashed tiles in the e1RM
+		// purple, so a projection cannot be read as a lift
+		await expect(page.locator(".g-cell.projected").first()).toBeVisible();
+		await expect(page.getByText("Projected from your best estimated 1RM")).toBeVisible();
+
+		// switching back is a repaint, not a dead end
+		await page.locator(".grid-estimate").getByRole("button", { name: "Logged" }).click();
+		await expect(gridCells(page, subject.id, ":not(.empty)")).toHaveText(logged);
+		await expect(page.locator(".g-cell.projected")).toHaveCount(0);
+		await expect(page.getByText("Projected from your best estimated 1RM")).toHaveCount(0);
+	});
+
+	// A faded tile is a projection of a higher lift, not a dead cell: tapping it has to go
+	// somewhere, and somewhere is the exercise's own ladder — which now fills the same way.
+	test("a faded grid cell opens the exercise's full ladder", async ({ page }) => {
+		const subject = gridSubject();
+		await openRecords(page);
+		const gapCell = page.locator(`.g-cell.faded[data-exercise="${subject.id}"][data-reps="${subject.gap.reps}"]`);
+		await expect(gapCell).toHaveCount(1);
+		await gapCell.click();
+
+		await expect(page.locator(".detail h2")).toHaveText(subject.name);
+		const labels = await page.locator(".repmax-reps").allTextContents();
+		expect(labels).toEqual(Array.from({ length: Math.min(GRID_CAP, subject.max_reps) }, (_, i) => `${i + 1}RM`));
+		await expect(page.locator(".repmax-weight")).toHaveText(subject.rows.map((r) => String(r.weight)));
+	});
+
+	test("the grid chips scope the grid without touching the library's filter", async ({ page }) => {
+		const db = openDb(true);
+		const cat = db
+			.prepare(
+				`SELECT c.id, c.name, c.color, COUNT(s.id) AS sets FROM exercise_categories c
+                 JOIN exercises e ON e.category_id = c.id
+                 JOIN workout_sets s ON s.exercise_id = e.id
+                 JOIN users u ON u.id = s.user_id
+                WHERE u.username = ? AND c.archived_at IS NULL AND e.archived_at IS NULL
+                GROUP BY c.id ORDER BY sets DESC LIMIT 1`,
+			)
+			.get(TEST_USER);
+		// an exercise from a different category, which must vanish once the chip is on
+		const outside = db
+			.prepare(
+				`SELECT e.name FROM exercises e
+                 JOIN workout_sets s ON s.exercise_id = e.id
+                 JOIN users u ON u.id = s.user_id
+                WHERE u.username = ? AND e.archived_at IS NULL AND s.reps > 0 AND s.weight_kg > 0
+                  AND e.category_id != ?
+                GROUP BY e.id LIMIT 1`,
+			)
+			.get(TEST_USER, cat.id);
+		const allRows = db
+			.prepare(
+				`SELECT COUNT(DISTINCT e.id) AS n FROM exercises e
+                 JOIN workout_sets s ON s.exercise_id = e.id
+                 JOIN users u ON u.id = s.user_id
+                WHERE u.username = ? AND e.archived_at IS NULL AND s.reps > 0 AND s.weight_kg > 0`,
+			)
+			.get(TEST_USER).n;
+		db.close();
+
+		await openRecords(page);
+		await expect(page.locator(".g-name")).toHaveCount(allRows);
+		await expect(page.locator(".g-name .dot").first()).toBeVisible();
+
+		await page.locator(".grid-tools .chip").getByText(cat.name).click();
+		const scoped = await (await page.request.get(api(`stats?type=repmax&categoryId=${cat.id}`))).json();
+		expect(scoped.length).toBeLessThan(allRows);
+		await expect(page.locator(".g-name")).toHaveCount(scoped.length);
+		await expect(page.locator(".g-name", { hasText: outside.name })).toHaveCount(0);
+		// the dots say the same thing the counts do: every row left wears that category
+		await expect(page.locator(".g-name .dot").first()).toHaveCSS("background-color", rgbOf(cat.color));
+		// the chip took the click, and "All" gave up being active
+		await expect(page.locator(".grid-tools .chip", { hasText: cat.name }).first()).toHaveClass(/active/);
+		await expect(page.locator(".grid-tools .chip.ghost")).not.toHaveClass(/active/);
+
+		// and the library on the other tab is still showing everything: two screens, two
+		// filter states, neither reaching into the other
+		await page.getByRole("button", { name: "Exercises" }).click();
+		await expect(page.locator(".chips .chip.ghost")).toHaveText("All");
+		await expect(page.locator(".chips .chip.ghost.active")).toBeVisible();
+		const libraryRows = await page.locator(".table .row").count();
+		expect(libraryRows).toBeGreaterThan(scoped.length);
+	});
+
+	test("rep max grid at 390, 900 and 1440, estimated at 390, ladder at 390", async ({ page }) => {
+		await openRecords(page);
+		for (const width of [390, 900, 1440]) {
+			await page.setViewportSize({ width, height: 900 });
+			await showSection(page, "Rep max grid");
+			await expect(page.getByText("Rep max grid")).toBeVisible();
+			await expect(page.locator(".g-head").first()).toBeVisible();
+			await page.screenshot({ path: `/tmp/repmax-${width}.png` });
+			expect(await pageOverflow(page)).toBeLessThanOrEqual(1);
+		}
+
+		await page.setViewportSize({ width: 360, height: 880 });
+		await expect(page.locator(".grid-scroll")).toBeVisible();
+		expect(await pageOverflow(page)).toBeLessThanOrEqual(1);
+
+		await page.setViewportSize({ width: 390, height: 900 });
+		await page.locator(".grid-estimate").getByRole("button", { name: "Estimated" }).click();
+		await expect(page.locator(".g-cell.projected").first()).toBeVisible();
+		await showSection(page, "Rep max grid");
+		await page.screenshot({ path: "/tmp/repmax-390-estimated.png" });
+		expect(await pageOverflow(page)).toBeLessThanOrEqual(1);
+
+		await page.locator(".grid-estimate").getByRole("button", { name: "Logged" }).click();
+		await page.locator(".g-name").first().click();
+		await expect(page.locator(".detail .repmax-cell").first()).toBeVisible();
+		await showSection(page, "Rep maxes");
+		await page.screenshot({ path: "/tmp/drill-ladder-390.png" });
+		expect(await pageOverflow(page)).toBeLessThanOrEqual(1);
 	});
 });

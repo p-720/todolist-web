@@ -208,10 +208,15 @@ const projection = [
 	{ id: 2, exerciseId: 1, exerciseName: "Press", date: "2025-01-01", weight: 50, reps: 5, categoryId: 1, categoryName: "Upper" },
 ];
 const table = repMaxTable(projection);
-assert.equal(table.rows.length, 2);
+// 1RM…5RM, not just the two rep counts you did: the 50 × 5 is also your 4RM, 3RM,
+// 2RM and 1RM, so the table has to have a row for each of them or the grid lies.
+assert.equal(table.rows.length, 5);
 assert.deepEqual(
 	table.rows.map((r) => [r.reps, r.weight, r.setId, r.superseded, r.estimated]),
 	[
+		[1, 50, 2, true, false],
+		[2, 50, 2, true, false],
+		[3, 50, 2, true, false],
 		[4, 50, 2, true, false], // 4RM is the 5-rep set's 50 kg, not the old 40
 		[5, 50, 2, false, false],
 	],
@@ -220,6 +225,37 @@ assert.equal(table.rows[0].date, "2025-01-01");
 assert.equal(table.maxReps, 5);
 assert.equal(table.bestE1rm, 56.26);
 
+// the fill, spelled out: one heavy set at 5 reps is every rep max at or below it
+const oneSet = repMaxTable([{ id: 1, exerciseId: 1, exerciseName: "Squat", date: "2024-06-01", weight: 100, reps: 5 }]);
+assert.deepEqual(oneSet.rows.map((r) => r.reps), [1, 2, 3, 4, 5]);
+assert.deepEqual(oneSet.rows.map((r) => r.weight), [100, 100, 100, 100, 100]);
+// the rep count you actually did is the only un-faded one — every lower cell is the
+// same lift read as a stronger context, which is what FitNotes greys for
+assert.deepEqual(oneSet.rows.map((r) => r.superseded), [true, true, true, true, false]);
+// every lower cell is at least as heavy as the set it was projected from
+assert.ok(oneSet.rows.every((r) => r.weight >= 100));
+
+// and a heavier low-rep set cuts the ladder in two: 60 × 3 owns 1RM…3RM, 50 × 8 owns
+// 4RM…8RM — including the four rep counts nobody ever did.
+const split = repMaxTable([
+	{ id: 1, exerciseId: 1, exerciseName: "Press", date: "2024-01-01", weight: 60, reps: 3 },
+	{ id: 2, exerciseId: 1, exerciseName: "Press", date: "2024-02-01", weight: 50, reps: 8 },
+]);
+assert.deepEqual(
+	split.rows.map((r) => [r.reps, r.weight, r.setId, r.superseded]),
+	[
+		[1, 60, 1, true], // the 60 kg you lifted for 3 counts at 1 too
+		[2, 60, 1, true],
+		[3, 60, 1, false], // nothing above 3 reps lifted 60, so this one stands
+		[4, 50, 2, true],
+		[5, 50, 2, true],
+		[6, 50, 2, true],
+		[7, 50, 2, true],
+		[8, 50, 2, false],
+	],
+);
+assert.deepEqual(split.rows.map((r) => r.reps), [1, 2, 3, 4, 5, 6, 7, 8]); // no holes
+
 // invalid sets never participate; ties go to earlier date then lower id
 const tieTable = repMaxTable([
 	{ id: 2, date: "2024-02-01", weight: 30, reps: 6 },
@@ -227,7 +263,10 @@ const tieTable = repMaxTable([
 	{ id: 4, date: "2024-01-01", weight: 0, reps: 6 },
 	{ id: 5, date: "2024-01-01", weight: 50, reps: 0 },
 ]);
-assert.deepEqual(tieTable.rows.map((r) => [r.reps, r.weight, r.setId]), [[6, 30, 3]]);
+assert.deepEqual(
+	tieTable.rows.map((r) => [r.reps, r.weight, r.setId]),
+	[[1, 30, 3], [2, 30, 3], [3, 30, 3], [4, 30, 3], [5, 30, 3], [6, 30, 3]],
+);
 assert.equal(tieTable.maxReps, 6);
 
 // float noise must not flip records: 20.0000000001 and 20 are the same lift
@@ -237,12 +276,23 @@ const noiseTable = repMaxTable([
 ]);
 assert.deepEqual(
 	noiseTable.rows.map((r) => [r.reps, r.weight, r.setId]),
-	[[5, 20, 1], [12, 20, 1]],
+	// the 12-rep set is the same lift and older, so it holds the ladder all the way down
+	[[1, 20, 1], [2, 20, 1], [3, 20, 1], [4, 20, 1], [5, 20, 1], [6, 20, 1],
+	 [7, 20, 1], [8, 20, 1], [9, 20, 1], [10, 20, 1], [11, 20, 1], [12, 20, 1]],
 );
 
-// estimated mode projects everything from the single best e1RM
+// estimated mode projects everything from the single best e1RM, for every rep count
 const estimated = repMaxTable([{ id: 1, date: "2024-01-01", weight: 50, reps: 5 }], { estimated: true });
-assert.deepEqual(estimated.rows.map((r) => [r.reps, r.weight, r.estimated, r.superseded]), [[5, 50, true, false]]);
+assert.deepEqual(
+	estimated.rows.map((r) => [r.reps, r.weight, r.estimated, r.superseded, r.setId, r.date]),
+	[
+		[1, 56.26, true, false, 1, "2024-01-01"], // at 1 rep the projection IS the e1RM
+		[2, 54.7, true, false, 1, "2024-01-01"],
+		[3, 53.13, true, false, 1, "2024-01-01"],
+		[4, 51.57, true, false, 1, "2024-01-01"],
+		[5, 50, true, false, 1, "2024-01-01"], // and it still names the set it came from
+	],
+);
 assert.equal(estimated.bestE1rm, 56.26);
 
 // the user's real rep-count distribution (max kg per rep count) as a fixture
@@ -262,11 +312,14 @@ const fixture = FITNOTES_DIST.map(([reps, weight], i) => ({
 	categoryName: "Fixture",
 }));
 const fx = repMaxTable(fixture);
-assert.equal(fx.rows.length, 25);
+assert.equal(fx.rows.length, 26); // reps 1…26 — rep count 1 was never logged, and is a 1RM anyway
 assert.equal(fx.maxReps, 26);
+assert.deepEqual(fx.rows.map((r) => r.reps), Array.from({ length: 26 }, (_, i) => i + 1));
 assert.equal(fx.bestE1rm, 22.5); // the export's true max estimated 1RM
 assert.equal(totalVolume(fixture), 3586);
 const fxRow = (reps) => fx.rows.find((r) => r.reps === reps);
+// the fill below the lowest rep count anyone did: 20 kg × 5 is your 1RM too
+assert.deepEqual([fxRow(1).weight, fxRow(1).setId, fxRow(1).superseded], [20, 4, true]);
 assert.deepEqual([fxRow(2).weight, fxRow(2).setId, fxRow(2).superseded], [20, 4, true]);
 assert.deepEqual([fxRow(5).weight, fxRow(5).setId, fxRow(5).superseded], [20, 4, false]);
 // reps 6/7/8 all project onto 16 kg, which was first lifted at 8 reps
@@ -275,10 +328,17 @@ assert.equal(fxRow(8).superseded, true); // a 16 kg × 12 exists higher up
 assert.deepEqual([fxRow(12).weight, fxRow(12).setId, fxRow(12).superseded], [16, 11, false]);
 assert.deepEqual([fxRow(26).weight, fxRow(26).setId, fxRow(26).superseded], [11, 25, false]);
 const fxEst = repMaxTable(fixture, { estimated: true });
+assert.equal(fxEst.rows.length, 26);
+// in estimated mode every rep count is the same projection of one number, so nothing
+// is "superseded by a better-tested higher rep count" — the flag would only be noise
+assert.ok(fxEst.rows.every((r) => r.estimated && !r.superseded));
 assert.deepEqual(
-	fxEst.rows.filter((r) => [5, 10, 26].includes(r.reps)).map((r) => [r.reps, r.weight, r.estimated, r.superseded]),
-	[[5, 20, true, false], [10, 16.87, true, false], [26, 12.05, true, false]],
+	fxEst.rows.filter((r) => [1, 5, 10, 26].includes(r.reps)).map((r) => [r.reps, r.weight, r.estimated, r.superseded]),
+	[[1, 22.5, true, false], [5, 20, true, false], [10, 16.87, true, false], [26, 12.05, true, false]],
 );
+// a projection is never heavier than the lift it was read from, or the grid would
+// sell you a lift you did not do
+assert.ok(fxEst.rows.every((r, i) => i === 0 || r.weight < fxEst.rows[i - 1].weight));
 
 // inputs must never be mutated
 const before = structuredClone(fixture);

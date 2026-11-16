@@ -921,9 +921,10 @@ export function getRepMaxGrid(userId, { categoryId, estimated } = {}) {
 	return rows.map((r) => {
 		const sets = all.filter((s) => s.exerciseId === r.id);
 		const table = repMaxTable(sets, { estimated: !!estimated });
-		const byReps = {};
-		for (const row of table.rows) byReps[row.reps] = { weight: round2(row.weight), superseded: row.superseded };
-		return { ...r, bestE1rm: round2(table.bestE1rm ?? 0), maxReps: table.maxReps, repMax: byReps };
+		const rep_max = {};
+		for (const row of table.rows) rep_max[row.reps] = { weight: round2(row.weight), superseded: row.superseded };
+		// repMaxTable's camelCase is the pure module's own shape; API rows stay snake_case
+		return { ...r, best_e1rm: round2(table.bestE1rm ?? 0), max_reps: table.maxReps, rep_max };
 	});
 }
 

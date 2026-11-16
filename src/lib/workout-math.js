@@ -63,22 +63,31 @@ export function totalVolume(sets) {
 
 // A rep max for r is the max weight over sets with reps >= r, NOT reps === r:
 // FitNotes projects 4RM from 5-rep sets (50×5 is both the 4RM and the 5RM).
-// Equality is 2dp everywhere (see round2).
+// So the table answers for EVERY rep count 1..maxReps, not just the ones you
+// happened to do: a hole where you never tested 7 reps would read as "no 7RM",
+// and you have one — you just never proved it. Equality is 2dp (see round2).
 export function repMaxTable(sets, opts = {}) {
 	const sorted = sortedSets(sets);
 	const rowsDesc = [];
 	let best = null; // set holding the max over rep counts > current (sweeping down)
 	let bestE1rm = 0;
-	for (const s of sorted) bestE1rm = Math.max(bestE1rm, e1rm(s.weight, s.reps));
+	let maxReps = 0;
+	// Best set per rep count in one pass, so filling every rep count down to 1 does not
+	// re-scan the sets per row (26 rep counts × a 1500-set history used to be the cost).
+	const atRep = new Map();
+	for (const s of sorted) {
+		bestE1rm = Math.max(bestE1rm, e1rm(s.weight, s.reps));
+		if (s.reps > maxReps) maxReps = s.reps;
+		atRep.set(s.reps, beatsWeight(atRep.get(s.reps), s));
+	}
 
-	const repCounts = [...new Set(sorted.map((s) => s.reps))].sort((a, b) => b - a);
-	for (const reps of repCounts) {
-		let atRep = null; // best among sets with exactly this rep count
-		for (const s of sorted) if (s.reps === reps) atRep = beatsWeight(atRep, s);
+	for (let reps = maxReps; reps >= 1; reps--) {
 		const higherBest = best; // best over rep counts strictly above
-		best = beatsWeight(best, atRep); // best over reps >= this one
+		best = beatsWeight(best, atRep.get(reps)); // best over reps >= this one
 		// FitNotes greys a cell out when some higher rep count already lifted
-		// as much or more — same record, strictly stronger context.
+		// as much or more — same record, strictly stronger context. A rep count nobody
+		// ever did is always superseded by that rule, which is the honest label for a
+		// number you projected rather than tested.
 		const superseded = !opts.estimated && higherBest !== null && round2(higherBest.weight) >= round2(best.weight);
 		const estimated = Boolean(opts.estimated);
 		const weight = opts.estimated ? repWeightForE1rm(bestE1rm, reps) : round2(best.weight);
@@ -96,7 +105,7 @@ export function repMaxTable(sets, opts = {}) {
 	return {
 		rows: rowsDesc.reverse(),
 		bestE1rm,
-		maxReps: repCounts.length ? repCounts[0] : 0,
+		maxReps,
 	};
 }
 
