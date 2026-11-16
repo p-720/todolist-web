@@ -21,6 +21,7 @@
   import RestTimerCard from '$lib/components/RestTimerCard.svelte';
   import { configureRest, restActive, restProgress } from '$lib/stores/rest.js';
   import { beep, buzz } from '$lib/sfx.js';
+  import { notifyRestEnd } from '$lib/rest-notify.js';
 
   let showAddDialog = false;
   let editingHabit = null;
@@ -140,9 +141,12 @@
     // Registered here, not in the day view: the rest keeps counting when you leave the
     // Workout tab, and a hook owned by that view dies with it.
     configureRest({
-      onExpire: (_state, { sound, vibrate }) => {
+      onExpire: (_state, { sound, vibrate, label }) => {
         if (vibrate) buzz();
         if (sound) beep();
+        // Not a flag from the store like the two above: that store only mirrors
+        // FitNotes' sound/vibrate pair, and the notify module owns its own switch.
+        notifyRestEnd(label);
       },
     });
     loadData();

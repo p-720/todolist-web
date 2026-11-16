@@ -3,6 +3,7 @@
   import dayjs from 'dayjs';
   import { base } from '$app/paths';
   import { restActive, restProgress, configureRest, startRest, stopRest } from '$lib/stores/rest.js';
+  import { configureRestNotify } from '$lib/rest-notify.js';
   import { notifyWorkoutsChanged, isRemoteWorkoutSync } from '$lib/stores/sync.js';
   import { bestRepsForWeight } from '$lib/workout-math.js';
   import RestTimerCard from '$lib/components/RestTimerCard.svelte';
@@ -19,7 +20,7 @@
   let loading = true;
   let error = '';
   let day = { groups: [], exercises: [] };
-  let settings = { restSeconds: 180, restAutoStart: true, restVibrate: true, restSound: true, weightIncrement: 1, markComplete: true };
+  let settings = { restSeconds: 180, restAutoStart: true, restVibrate: true, restSound: true, restNotify: false, weightIncrement: 1, markComplete: true };
   let draft = {};
   // set.id -> { weight, reps } as strings, because a number input fights you while
   // you type "22.". Committed on change; the server's answer overwrites it then.
@@ -161,12 +162,12 @@
     if (typingInView()) return;
     remoteQueued = false;
     loadDay();
-    // Rest length and the two switches are per-user rows like the sets are, so they drift
+    // Rest length and the switches are per-user rows like the sets are, so they drift
     // the same way; the day's ⏱ chips read them straight off `settings`.
     getJson('settings').then(
       (fresh) => {
         settings = fresh;
-        configureRest({ duration: settings.restSeconds, sound: settings.restSound, vibrate: settings.restVibrate });
+        syncRestSettings();
       },
       () => {},
     );
@@ -517,6 +518,13 @@
   // The clock lives in $lib/stores/rest.js so it survives this view unmounting; only
   // the length belongs here, because it is per exercise.
 
+  // Every path that learns the settings (first load, a save, another device's write) hands
+  // them over the same way, so an expiry can never read one path's older copy of a switch.
+  function syncRestSettings() {
+    configureRest({ duration: settings.restSeconds, sound: settings.restSound, vibrate: settings.restVibrate });
+    configureRestNotify(settings.restNotify);
+  }
+
   // The fallback is passed in rather than read from `settings` inside: Svelte 4 only
   // re-runs a DOM update when a variable the expression itself names goes dirty, so a
   // function that quietly reads `settings` would keep the old ⏱ chip after a settings save.
@@ -536,7 +544,9 @@
 
   function restFor(ex) {
     const seconds = restSecondsFor(ex);
-    if (seconds) startRest(seconds);
+    // The name rides along: at the end of a break the notification has to say what the
+    // next set is for, and by then the day view that armed the clock may be gone.
+    if (seconds) startRest(seconds, ex.name);
   }
 
   // Best reps ever done at this load, so "is 9 reps good for 22.5 kg?" is answerable
@@ -563,7 +573,7 @@
   // only the switches (read when it expires) and the next start take the new values.
   function settingsSaved(e) {
     settings = e.detail;
-    configureRest({ duration: settings.restSeconds, sound: settings.restSound, vibrate: settings.restVibrate });
+    syncRestSettings();
     say('Settings saved.');
   }
 
@@ -593,9 +603,9 @@
       /* defaults are sane; a missing settings row must not block the day */
     }
     await loadDay();
-    // Only the length and the two switches are pushed up. The expiry sound and buzz are
+    // Only the length and the switches go up here. The expiry sound and buzz are
     // registered once by the page, because the countdown outlives this component.
-    configureRest({ duration: settings.restSeconds, sound: settings.restSound, vibrate: settings.restVibrate });
+    syncRestSettings();
 
     // The day tab does its own remote refresh because this component is what owns the
     // drafts, the live inputs and the generation guard. WorkoutView deliberately leaves

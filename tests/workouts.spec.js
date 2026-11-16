@@ -444,7 +444,11 @@ async function openDay(page, date) {
 // the rows first and replays them in `finally`.
 function workoutSettingsRows() {
 	const db = openDb(true);
-	const rows = db.prepare("SELECT key, value FROM settings WHERE key LIKE 'workout_%' ORDER BY key").all();
+	const user = db.prepare("SELECT id FROM users WHERE username = ?").get(TEST_USER);
+	// Scoped to the test user on purpose. These rows get replayed by `restoreWorkoutSettings`
+	// under that one user id, so a capture that also read somebody else's settings would
+	// write their values onto p720.
+	const rows = db.prepare("SELECT key, value FROM settings WHERE user_id = ? AND key LIKE 'workout_%' ORDER BY key").all(user.id);
 	db.close();
 	// An empty value is what makes setSetting DELETE the row, so a capture that could not
 	// tell one apart would quietly leave the setting missing after the run.
@@ -477,7 +481,13 @@ function restoreWorkoutSettings(rows) {
 		"INSERT INTO settings (user_id, key, value, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
 	);
 	const ts = new Date().toISOString().replace("T", " ").substring(0, 19);
-	for (const r of rows) up.run(user.id, r.key, r.value, ts);
+	// Delete then replay, in one transaction: a save writes every switch the sheet holds, so a
+	// key that did not exist before a run can appear during one. "As we found it" has to mean
+	// the same set of keys, not just the same values for whichever keys happened to exist.
+	db.transaction(() => {
+		db.prepare("DELETE FROM settings WHERE user_id = ? AND key LIKE 'workout_%'").run(user.id);
+		for (const r of rows) up.run(user.id, r.key, r.value, ts);
+	})();
 	db.close();
 }
 
@@ -2189,6 +2199,205 @@ test.describe("Workout tab", () => {
 		}
 	});
 
+	// Nobody hears an oscillator and headless Firefox has no notification tray, so the two
+	// host objects this feature touches are replaced with recorders before any app script
+	// runs, and the shapes handed to them — timings, ramps, tag, body — are what gets
+	// asserted. Whether a human can hear it from the next room stays a human call.
+	test("break end: one AudioContext plays three pulses, and the notification follows its switch", async ({ page, request }) => {
+		const saved = workoutSettingsRows();
+		const date = localDate(15);
+		await wipeDay(date);
+		const errors = [];
+		page.on("pageerror", (e) => errors.push(String(e)));
+		try {
+			await page.addInitScript(() => {
+				const rec = (window.__alert = { ctx: 0, oscs: [], ramps: [], notifs: [], asks: [] });
+				class Param {
+					constructor() {
+						this.value = 0;
+					}
+					setValueAtTime(v, t) { rec.ramps.push({ op: "set", v, t }); }
+					linearRampToValueAtTime(v, t) { rec.ramps.push({ op: "ramp", v, t }); }
+				}
+				class FakeAudioContext {
+					constructor() {
+						// The counter is the point: building a context per beep was half the bug.
+						rec.ctx++;
+						this.state = "running";
+						this.currentTime = 0;
+						this.destination = { kind: "out" };
+					}
+					resume() { this.state = "running"; return Promise.resolve(); }
+					createGain() { return { gain: new Param(), connect: (to) => to }; }
+					createOscillator() {
+						const osc = {
+							type: "",
+							frequency: { value: 0 },
+							connect: (to) => to,
+							start(t) { rec.oscs.push({ t, stop: null, hz: osc.frequency.value }); },
+							stop(t) { rec.oscs[rec.oscs.length - 1].stop = t; },
+					};
+					return osc;
+				}
+				}
+				window.AudioContext = FakeAudioContext;
+				// A recorder rather than a browser: it is what makes tag/body/silent assertable, and
+				// it lets each case decide what the permission answer was.
+				window.__perm = "default";
+				window.__ask = "granted";
+				class FakeNotification {
+					constructor(title, opts) { rec.notifs.push({ via: "ctor", title, ...opts }); }
+					static get permission() { return window.__perm; }
+					static requestPermission(cb) {
+						rec.asks.push(window.__ask);
+						// A real browser changes Notification.permission when the prompt is answered,
+						// and this code reads permission before showing anything, so the fake has to.
+						window.__perm = window.__ask;
+						if (cb) cb(window.__ask);
+						return Promise.resolve(window.__ask);
+					}
+				}
+				window.Notification = FakeNotification;
+				Object.defineProperty(navigator, "serviceWorker", {
+					configurable: true,
+					value: {
+						controller: null,
+						ready: Promise.resolve({ showNotification: () => {} }),
+						addEventListener() {},
+						register: async () => ({}),
+						// A real visit has a registration, so this is the branch the shipped app takes;
+						// the bare constructor stays the fallback.
+						getRegistration: async () => ({
+							showNotification: (title, opts) => rec.notifs.push({ via: "sw", title, ...opts }),
+						}),
+					},
+				});
+			});
+
+			// 1s so the break actually lands inside the test's own patience.
+			setWorkoutSetting("workout_rest_seconds", 1);
+			setWorkoutSetting("workout_rest_sound", 1);
+			setWorkoutSetting("workout_rest_vibrate", 1);
+			// Forced off, so a run that died before its finally cannot hand this one a row that
+			// turns the notification on by itself.
+			setWorkoutSetting("workout_rest_notify", 0);
+
+			const headers = { Authorization: `Bearer ${await mintToken()}` };
+			expect((await (await request.get(api("settings"), { headers })).json()).restNotify).toBe(false);
+
+			await page.setViewportSize({ width: 390, height: 900 });
+			await openDay(page, date);
+			await page.getByRole("button", { name: "＋ Exercise" }).click();
+			await page.locator(".sheet .search").fill(SETTINGS_SUBJECT);
+			await page.locator(".sheet .row").first().click();
+			await expect(page.locator(".ex")).toHaveCount(1);
+			const first = page.locator(".ex").first();
+			await expect(first.locator(".rest-set")).toHaveText("⏱ 1s");
+
+			const alertLog = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__alert)));
+			const spanOf = (oscs) => Math.max(...oscs.map((o) => o.stop)) - Math.min(...oscs.map((o) => o.t));
+			// A break is over once its own three pulses have been scheduled. The beep is the event
+			// the notification hangs off too, so waiting on it is what keeps this from racing the
+			// countdown — or passing off the previous break's leftover 0:00 as the new one's.
+			async function endBreak(beeps) {
+				await first.locator(".rest-set").click();
+				await expect.poll(async () => (await alertLog()).oscs.length, { timeout: 10000 }).toBe(beeps * 3);
+				await expect(page.locator(".rest-slot .rest-time")).toHaveText(/^0:00/);
+			}
+
+			// --- off: it beeps, and shows nothing ------------------------------------------
+			await endBreak(1);
+
+			let log = await alertLog();
+			expect(log.oscs.length, "three pulses per break").toBe(3);
+			expect(log.ctx, "one context for the page, not one per beep").toBe(1);
+			expect(log.oscs.map((o) => o.hz), "ascending, so it reads as an alert and not a drone").toEqual([660, 880, 1100]);
+			for (const [i, o] of log.oscs.entries()) {
+				expect(o.stop - o.t, `pulse ${i} is 0.3s of tone`).toBeCloseTo(0.3, 6);
+				if (i) expect(o.t - log.oscs[i - 1].stop, `the gap after pulse ${i - 1}`).toBeCloseTo(0.15, 6);
+			}
+			expect(spanOf(log.oscs), "long enough to hear from the other room").toBeGreaterThanOrEqual(0.6);
+			expect(spanOf(log.oscs), "0.9s of tone over a 1.2s span").toBeCloseTo(1.2, 6);
+			expect(log.ramps.length, "a ramp on both edges of all three pulses, so none of them clicks").toBe(12);
+			expect(Math.max(...log.ramps.map((r) => r.v)), "a beep, not a siren").toBeLessThanOrEqual(0.2);
+			expect(log.notifs.length, "the notify switch is off, so nothing is shown").toBe(0);
+
+			// --- turning it on in the sheet is also the permission ask -------------------
+			await page.getByRole("button", { name: "Workout settings" }).click();
+			await expect(settingsSheet(page)).toBeVisible();
+			await expect(settingsSheet(page).locator(".toggle")).toHaveCount(5);
+			await page.screenshot({ path: "/tmp/settings-notify-390.png" });
+			await settingsToggle(page, "Notify when the break").click();
+			await expect(settingsToggle(page, "Notify when the break")).toHaveAttribute("aria-checked", "true");
+			log = await alertLog();
+			expect(log.asks.length, "the ask happens inside that click, which is the only gesture it gets").toBe(1);
+			expect(log.notifs.length, "asking for permission shows no notification").toBe(0);
+			await settingsSheet(page).getByRole("button", { name: "Save", exact: true }).click();
+			await expect(settingsSheet(page)).toHaveCount(0);
+			await expect.poll(() => workoutSetting("workout_rest_notify")).toBe("1");
+			expect((await (await request.get(api("settings"), { headers })).json()).restNotify).toBe(true);
+
+			// --- on: the same context keeps sounding the pulses, and the notification names the
+			// lift the break was for. Twice, because a tag only proves itself against a second one.
+			await endBreak(2);
+			await endBreak(3);
+			await expect.poll(async () => (await alertLog()).notifs.length).toBe(2);
+			log = await alertLog();
+			expect(log.ctx, "the later breaks reuse the first break's context").toBe(1);
+			expect(log.oscs.length, "three pulses per break").toBe(9);
+			expect(log.notifs[0].via, "a live app has a registration, and Android wants that path").toBe("sw");
+			expect(log.notifs[0].title, "says what happened").toMatch(/break over/i);
+			expect(log.notifs[0].body, "names what the user was resting from, so it says what to do next").toContain(SETTINGS_SUBJECT);
+			expect(log.notifs[0].body).toMatch(/next set/i);
+			expect(log.notifs[0].tag, "a non-empty tag, so a new break replaces the last one").toEqual(expect.any(String));
+			expect(log.notifs[0].tag.length).toBeGreaterThan(0);
+			expect(log.notifs[1].tag, "every break shares one tag: replacement, not a stack").toBe(log.notifs[0].tag);
+			expect(log.notifs[0].silent, "the beep runs on its own switch, so this is not silenced").not.toBe(true);
+
+			// --- off again, with permission already granted: the proof that it is the switch,
+			// not the permission, holding the notification back
+			await page.getByRole("button", { name: "Workout settings" }).click();
+			await settingsToggle(page, "Notify when the break").click();
+			await expect(settingsToggle(page, "Notify when the break")).toHaveAttribute("aria-checked", "false");
+			expect((await alertLog()).asks.length, "switching it off asks for nothing").toBe(1);
+			await settingsSheet(page).getByRole("button", { name: "Save", exact: true }).click();
+			await expect(settingsSheet(page)).toHaveCount(0);
+			await expect.poll(() => workoutSetting("workout_rest_notify")).toBe("0");
+
+			await endBreak(4);
+			log = await alertLog();
+			expect(log.notifs.length, "granted permission, switch off, so still nothing shown").toBe(2);
+
+			// --- refused permission: the switch refuses out loud instead of lying
+			await page.evaluate(() => { window.__perm = "denied"; window.__ask = "denied"; });
+			await page.getByRole("button", { name: "Workout settings" }).click();
+			await expect(settingsToggle(page, "Notify when the break")).toHaveAttribute("aria-checked", "false");
+			await settingsToggle(page, "Notify when the break").click();
+			await expect(settingsSheet(page).locator(".perm-note")).toHaveText(/blocking/i);
+			await expect(settingsToggle(page, "Notify when the break")).toHaveAttribute("aria-checked", "false");
+			await page.screenshot({ path: "/tmp/settings-notify-denied-390.png" });
+			log = await alertLog();
+			expect(log.asks.length, "asked inside the clicks that wanted permission, and in no other place").toBe(2);
+			expect(log.notifs.length, "a refused permission shows nothing").toBe(2);
+			await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
+			await expect(settingsSheet(page)).toHaveCount(0);
+
+			// --- the row itself round-trips through the API in both directions
+			for (const want of [true, false]) {
+				const patched = await request.patch(api("settings"), { data: { restNotify: want }, headers });
+				expect(patched.ok()).toBe(true);
+				expect((await patched.json()).restNotify, "PATCH answers with the stored rows").toBe(want);
+				await expect.poll(() => workoutSetting("workout_rest_notify")).toBe(want ? "1" : "0");
+				expect((await (await request.get(api("settings"), { headers })).json()).restNotify, "GET reads back what was written").toBe(want);
+			}
+
+			expect(errors, "nothing threw, least of all the denied permission").toEqual([]);
+		} finally {
+			restoreWorkoutSettings(saved);
+			await wipeDay(date);
+		}
+	});
+
 	test("PATCH /api/workout/settings answers nonsense with a sentence and changes nothing", async ({ page, request }) => {
 		const saved = workoutSettingsRows();
 		const headers = { Authorization: `Bearer ${await mintToken()}` };
@@ -2202,6 +2411,8 @@ test.describe("Workout tab", () => {
 				{ data: { restSeconds: -5 }, error: /Rest seconds have to be/ },
 				{ data: { restSound: "loud" }, error: /Rest sound has to be on or off/ },
 				{ data: { restSound: 1 }, error: /Rest sound has to be on or off/ },
+				{ data: { restNotify: "on" }, error: /Notification when the break ends has to be on or off/ },
+				{ data: { restNotify: 0 }, error: /Notification when the break ends has to be on or off/ },
 				{ data: { markComplete: null }, error: /Mark sets complete has to be on or off/ },
 				{ data: { weightIncrement: 5 }, error: /There is no setting called weightIncrement/ },
 				{ data: { restSeconds_typo: 45 }, error: /There is no setting called/ },

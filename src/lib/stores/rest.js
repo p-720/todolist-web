@@ -5,9 +5,9 @@
 // timer dies with the view; this one survives, and any number of components can
 // render it at once.
 //
-// Nothing here touches window/navigator/document. The sound and vibration stay
-// in the caller's `onExpire` hook because only the component can own an
-// AudioContext.
+// Nothing here touches window/navigator/document. The sound, the vibration and the
+// notification stay in the caller's `onExpire` hook because only the component can own an
+// AudioContext or ask the browser for a permission.
 import { derived, writable } from "svelte/store";
 import { createRestTimer } from "../rest-timer.js";
 
@@ -20,6 +20,10 @@ const positive = (v) => Number.isFinite(num(v)) && num(v) > 0;
 // construction, so the instance is never rebuilt on a settings change — the
 // hooks below re-read this object when they fire instead.
 const settings = { duration: DEFAULT_DURATION, sound: true, vibrate: true, onExpire: null };
+
+// What the current rest was started from, carried to the expiry hook so the notification
+// can name the next lift. Not a setting: it belongs to this run, not to the user.
+let label = null;
 
 let timer = null;
 
@@ -66,6 +70,9 @@ function ensure() {
 					sound: settings.sound,
 					vibrate: settings.vibrate,
 					seconds: state.duration,
+					// only present when there is one, so a rest with no label still gets
+					// exactly the flags shape it always had
+					...(label ? { label } : {}),
 				}),
 		});
 	}
@@ -89,13 +96,15 @@ export function configureRest(next = {}) {
 	if (timer && timer.state().status === "idle") publish(timer.state());
 }
 
-export function startRest(seconds) {
+export function startRest(seconds, restLabel) {
+	label = typeof restLabel === "string" && restLabel.trim() ? restLabel.trim() : null;
 	// The timer's own default length is frozen at construction, so the store
 	// always hands over the configured one for a bare call.
 	ensure().start(seconds ?? settings.duration);
 }
 
 export function stopRest() {
+	label = null;
 	ensure().stop();
 }
 

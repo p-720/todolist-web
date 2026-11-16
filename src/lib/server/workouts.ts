@@ -1296,7 +1296,7 @@ function settingNumber(userId, key, fallback) {
 	return Number.isFinite(n) ? n : fallback;
 }
 
-const flag = (userId, key) => settingNumber(userId, key, 1) === 1;
+const flag = (userId, key, fallback = 1) => settingNumber(userId, key, fallback) === 1;
 
 // Rest seconds resolve per exercise first (ex.default_rest_seconds), then here — the
 // same order FitNotes uses, so an imported exercise keeps the pause it was logged with.
@@ -1306,6 +1306,10 @@ export function getWorkoutSettings(userId) {
 		restAutoStart: flag(userId, "workout_rest_auto_start"),
 		restVibrate: flag(userId, "workout_rest_vibrate"),
 		restSound: flag(userId, "workout_rest_sound"),
+		// The one switch here that defaults off: it asks the OS for a permission, and an
+		// "on" switch the browser refuses to act on is exactly the silent failure this
+		// feature exists to remove.
+		restNotify: flag(userId, "workout_rest_notify", 0),
 		weightIncrement: settingNumber(userId, "workout_weight_increment", 1),
 		trackPrs: flag(userId, "workout_track_prs"),
 		markComplete: flag(userId, "workout_mark_complete"),
@@ -1320,6 +1324,7 @@ const WRITABLE_SETTINGS = {
 	restAutoStart: { column: "workout_rest_auto_start", flag: true, sentence: "Start the break when I tick a set has to be on or off." },
 	restSound: { column: "workout_rest_sound", flag: true, sentence: "Rest sound has to be on or off." },
 	restVibrate: { column: "workout_rest_vibrate", flag: true, sentence: "Vibrate has to be on or off." },
+	restNotify: { column: "workout_rest_notify", flag: true, sentence: "Notification when the break ends has to be on or off." },
 	markComplete: { column: "workout_mark_complete", flag: true, sentence: "Mark sets complete has to be on or off." },
 };
 

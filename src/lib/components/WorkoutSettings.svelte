@@ -15,6 +15,7 @@
   let restSeconds = settings.restSeconds ?? 180;
   let restSound = !!settings.restSound;
   let restVibrate = !!settings.restVibrate;
+  let restNotify = !!settings.restNotify;
   let markComplete = !!settings.markComplete;
   let restAutoStart = !!settings.restAutoStart;
   let saving = false;
@@ -31,6 +32,58 @@
     return s ? `${m}m ${s}s` : `${m}m`;
   }
 
+  // Reading Notification.permission is free; asking is not. The ask needs a gesture, page
+  // load is the worst moment for it, and this click is the only gesture the feature will
+  // ever get — so the ask lives here and nowhere else.
+  const UNSUPPORTED = 'This browser cannot show notifications.';
+  const BLOCKED = 'Your browser is blocking notifications for this site. Allow them in its site settings, then switch this back on.';
+  const NOT_ALLOWED = 'Notification permission was not allowed, so the break will only beep. Switch this on again and allow the prompt.';
+  let askFail = '';
+
+  function noteFor(on, failed) {
+    if (typeof Notification === 'undefined') return UNSUPPORTED;
+    if (failed) return failed;
+    if (!on) return '';
+    if (Notification.permission === 'granted') return '';
+    if (Notification.permission === 'denied') return BLOCKED;
+    return 'Your browser has not given permission yet — switch this on and allow the prompt it shows.';
+  }
+
+  // `askFail` is named in the expression, not just read inside the function: Svelte 4 only
+  // re-runs a reactive statement when a variable the expression itself names goes dirty, and
+  // a refused prompt dirties nothing else.
+  $: notifNote = noteFor(restNotify, askFail);
+
+  async function askPermission() {
+    // requestPermission answers with a promise in Chrome and Firefox and a callback in
+    // older Safari; whichever one answers wins.
+    return new Promise((resolve) => {
+      const outcome = Notification.requestPermission((result) => resolve(result));
+      if (outcome && typeof outcome.then === 'function') outcome.then(resolve, () => resolve('denied'));
+    });
+  }
+
+  // On only when it can actually fire. A switch that looks on while the browser refuses to
+  // show anything is the silent failure this feature exists to remove, so a refused prompt
+  // bounces the switch back off and leaves the reason on screen.
+  async function toggleNotify() {
+    if (restNotify) {
+      askFail = '';
+      restNotify = false;
+      return;
+    }
+    if (typeof Notification === 'undefined') return;
+    if (Notification.permission !== 'granted') {
+      const perm = await askPermission();
+      if (perm !== 'granted') {
+        askFail = perm === 'denied' ? BLOCKED : NOT_ALLOWED;
+        return;
+      }
+    }
+    askFail = '';
+    restNotify = true;
+  }
+
   async function save() {
     saving = true;
     error = '';
@@ -38,7 +91,7 @@
       const res = await fetch(`${base}/api/workout/settings`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ restSeconds, restSound, restVibrate, markComplete, restAutoStart }),
+        body: JSON.stringify({ restSeconds, restSound, restVibrate, restNotify, markComplete, restAutoStart }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -107,7 +160,25 @@
         <span class="toggle-text">Vibrate when the break ends</span>
         <span class="state">{restVibrate ? 'On' : 'Off'}</span>
       </button>
-      <p class="note">Both apply to the break already running, from the moment it ends.</p>
+      <button
+        class="toggle"
+        class:on={restNotify}
+        type="button"
+        role="switch"
+        aria-checked={restNotify}
+        on:click={toggleNotify}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6 9a6 6 0 0 1 12 0c0 6 2 7 2 8H4c0-1 2-2 2-8"></path>
+          <path d="M10.2 20a2 2 0 0 0 3.6 0"></path>
+        </svg>
+        <span class="toggle-text">Notify when the break ends</span>
+        <span class="state">{restNotify ? 'On' : 'Off'}</span>
+      </button>
+      {#if notifNote}
+        <p class="note perm-note">{notifNote}</p>
+      {/if}
+      <p class="note">Sound, vibration and the notification all apply to the break already running, from the moment it ends.</p>
 
       <p class="section-title">Logging</p>
 
@@ -260,6 +331,12 @@
     font-size: 12px;
     line-height: 1.45;
     margin: 8px 0 0;
+  }
+
+  /* The permission state is a warning, not a server rejection — .form-error's red reads as
+     "your save failed" when what it means is "Android has not been asked yet". */
+  .perm-note {
+    color: #f9e2af;
   }
 
   .form-error {
