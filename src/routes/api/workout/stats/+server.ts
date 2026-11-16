@@ -2,12 +2,17 @@ import { json } from "@sveltejs/kit";
 import {
 	getExerciseOverview,
 	getRepMaxGrid,
+	getWorkoutBreakdown,
 	getWorkoutCalendar,
 	getWorkoutHistory,
 	getWorkoutPBs,
+	getWorkoutProgress,
 	getWorkoutSummary,
 } from "$lib/server/workouts";
 import { requireUser } from "$lib/server/auth";
+
+const METRICS = new Set(["volume", "sets", "reps"]);
+const BREAKDOWN_BY = new Set(["category", "exercise"]);
 
 // One route, `?type=` discriminators — the house idiom (sessions, calendar).
 export async function GET({ url, request }) {
@@ -32,6 +37,27 @@ export async function GET({ url, request }) {
 			// looking like an empty month, which reads as the user's history having gone.
 			if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return json({ error: "bad month" }, { status: 400 });
 			return json(getWorkoutCalendar(user.id, { month: month || undefined }));
+		}
+
+		case "progress": {
+			// Every row carries all three metrics, so `metric` only has to be a real one.
+			const metric = url.searchParams.get("metric") || "volume";
+			if (!METRICS.has(metric)) return json({ error: "bad metric" }, { status: 400 });
+			return json(getWorkoutProgress(user.id, { range: url.searchParams.get("range") || "all" }));
+		}
+
+		case "breakdown": {
+			const by = url.searchParams.get("by") || "category";
+			const metric = url.searchParams.get("metric") || "volume";
+			if (!BREAKDOWN_BY.has(by)) return json({ error: "bad by" }, { status: 400 });
+			if (!METRICS.has(metric)) return json({ error: "bad metric" }, { status: 400 });
+			return json(
+				getWorkoutBreakdown(user.id, {
+					by,
+					metric,
+					range: url.searchParams.get("range") || "all",
+				}),
+			);
 		}
 
 		case "pb":

@@ -281,8 +281,10 @@ scale, tap targets ≥44px, hover/press feedback on every control, no filler cop
       cell opens its day) — `a072ddb`. `loadMore`/`historyCursor` dropped from the tab; the
       month arrows are the time travel now. `maxVolume` is all-time so months stay comparable;
       intensity is a cube root because linear hid 166 of the 215 real days in the palest band.
-- [ ] 2. Weekly progress graph + breakdown donut (`stats?type=progress|breakdown`, metric and
-      range chips shared by both, in History below the grid)
+- [x] 2. Weekly progress graph + breakdown donut (`stats?type=progress|breakdown`, metric and
+      range chips shared by both, in History below the grid) — `b3b2ed6`. `fillWeeks` fills the
+      weeks you skipped because `volumeByWeek` deliberately omits them; `WorkoutGraph` grew a
+      `bars` prop because a line through weekly volume invents the weeks you did not train.
 - [ ] 3. Rep-max grid screen in Records (`stats?type=repmax` already works — UI only)
 
 ### Implementation order (M1)

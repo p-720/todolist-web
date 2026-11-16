@@ -141,6 +141,9 @@ export function prEvents(sets, opts = {}) {
 	return events.sort((a, b) => b.date < a.date ? -1 : b.date > a.date ? 1 : b.setId - a.setId);
 }
 
+// The muted grey every other unlabelled thing in the app uses, for the collapsed slice.
+const OTHER_COLOR = "#6c7086";
+
 // Monday-relative (the user's FitNotes week-start setting). Parsed with
 // Date.UTC on purpose: `new Date("YYYY-MM-DD")` is local-time and would roll
 // a boundary date back a day west of Greenwich.
@@ -169,14 +172,48 @@ export function volumeByWeek(sets, nowDateIso) {
 		.map((w) => ({ weekStart: w.weekStart, volume: round2(w.volume), sets: w.sets, reps: w.reps, days: w.days.size }));
 }
 
-export function breakdown(sets, { by = "category", metric = "volume", categories } = {}) {
+// Monday after `weekStartIso`, which is already a Monday. Same Date.UTC parse as
+// weekStart, so filling a run of weeks cannot drift a day west of Greenwich.
+function nextMonday(weekStartIso) {
+	const [y, m, d] = weekStartIso.split("-").map(Number);
+	const dt = new Date(Date.UTC(y, m - 1, d + 7));
+	return dt.toISOString().slice(0, 10);
+}
+
+// Zero-fills the weeks a lifter skipped. volumeByWeek only answers for weeks that have
+// sets, so a chart drawn straight from it drops the empty ones — and a dropped week reads
+// as the line continuing, not as a week spent not training. `from`/`to` are any date
+// strings in the window; both are snapped to their own Monday, so a 30-day range still
+// starts on a whole week. Without either, the range is the data's own first and last week.
+export function fillWeeks(weeks, { from, to } = {}) {
+	const byWeek = new Map((weeks ?? []).map((w) => [w.weekStart, w]));
+	const trained = [...byWeek.keys()].sort();
+	const first = from ?? trained[0];
+	const last = to ?? trained[trained.length - 1];
+	if (!first || !last) return [...byWeek.values()];
+	const start = weekStart(first);
+	const end = weekStart(last);
+	if (start > end) return [];
+	const out = [];
+	for (let ws = start; ws <= end; ws = nextMonday(ws)) {
+		out.push(byWeek.get(ws) ?? { weekStart: ws, volume: 0, sets: 0, reps: 0, days: 0 });
+	}
+	return out;
+}
+
+// `top` collapses the long tail past the first N rows into one slice, because a donut
+// with 29 slices is unreadable and the 21st-strongest exercise is not worth a wedge.
+// `withColor` attaches the category colour — its own for a category slice, its parent
+// category's for an exercise slice. Both opt-in: the callers that predate them get the
+// exact rows they always got.
+export function breakdown(sets, { by = "category", metric = "volume", categories, top = 0, withColor = false } = {}) {
 	const groups = new Map();
 	for (const s of sets ?? []) {
 		const key = by === "exercise" ? String(s.exerciseId ?? 0) : String(s.categoryId ?? 0);
 		const label = by === "exercise"
 			? (s.exerciseName ?? "Unknown")
 			: (categories?.[s.categoryId]?.name ?? s.categoryName ?? "Uncategorised");
-		if (!groups.has(key)) groups.set(key, { key, label, value: 0 });
+		if (!groups.has(key)) groups.set(key, { key, label, value: 0, categoryId: s.categoryId ?? null });
 		const g = groups.get(key);
 		if (metric === "sets") g.value += 1;
 		else if (metric === "reps") g.value += s.reps || 0;
@@ -184,10 +221,23 @@ export function breakdown(sets, { by = "category", metric = "volume", categories
 	}
 	const rows = [...groups.values()];
 	const total = rows.reduce((sum, r) => sum + r.value, 0);
-	return rows
+	const shape = (r) => ({
+		key: r.key,
+		label: r.label,
+		value: round2(r.value),
+		share: total ? round4(r.value / total) : 0,
+		...(withColor ? { color: categories?.[r.categoryId]?.color ?? OTHER_COLOR } : null),
+	});
+	const sorted = rows
 		// label tie-break keeps output stable across engine sorts
-		.sort((a, b) => b.value - a.value || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0))
-		.map((r) => ({ key: r.key, label: r.label, value: round2(r.value), share: total ? round4(r.value / total) : 0 }));
+		.sort((a, b) => b.value - a.value || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+	if (!top || sorted.length <= top) return sorted.map(shape);
+
+	const head = sorted.slice(0, top);
+	const tail = sorted.slice(top);
+	const rest = round2(tail.reduce((sum, r) => sum + r.value, 0));
+	head.push({ key: "other", label: "Other", value: rest, categoryId: null });
+	return head.map(shape);
 }
 
 // "Most reps I have ever done at this load" for the weight just typed, from the

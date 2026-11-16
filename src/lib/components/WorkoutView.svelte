@@ -3,9 +3,11 @@
   import dayjs from 'dayjs';
   import { base } from '$app/paths';
   import WorkoutGraph from '$lib/components/WorkoutGraph.svelte';
+  import WorkoutBreakdown from '$lib/components/WorkoutBreakdown.svelte';
   import WorkoutDay from '$lib/components/WorkoutDay.svelte';
   import ExerciseEditor from '$lib/components/ExerciseEditor.svelte';
   import CategoryManager from '$lib/components/CategoryManager.svelte';
+  import { grouped, kg } from '$lib/format.js';
 
   let loading = true;
   let error = '';
@@ -41,6 +43,26 @@
   ];
   const RANGES = ['1m', '3m', '6m', '1y', 'all'];
 
+  // Volume wears the same green the month grid colours days with, so the two cards say
+  // "how much did you lift" in one language.
+  const ANALYSIS_METRICS = [
+    { key: 'volume', label: 'Volume', suffix: ' kg', color: '#a6e3a1' },
+    { key: 'sets', label: 'Sets', suffix: '', color: '#89b4fa' },
+    { key: 'reps', label: 'Reps', suffix: '', color: '#fab387' },
+  ];
+  const BREAKDOWN_BY = [
+    { key: 'category', label: 'Muscle' },
+    { key: 'exercise', label: 'Exercise' },
+  ];
+
+  // The weekly graph and the donut share one metric and one range on purpose: two
+  // controls per card would let you compare a 3-month curve against a year of slices.
+  let aMetric = 'volume';
+  let aRange = '3m';
+  let aBy = 'category';
+  let analysisWeeks = [];
+  let analysisSlices = [];
+
   async function getJson(url) {
     const res = await fetch(`${base}/api/workout/${url}`);
     if (!res.ok) throw new Error(`${url} → ${res.status}`);
@@ -56,6 +78,7 @@
         getJson('exercises?orderBy=recent'),
         getJson('categories'),
         loadCalendar(),
+        loadAnalysis(),
       ]);
       summary = summaryRes;
       pbs = pbRes;
@@ -94,6 +117,39 @@
     loadCalendar();
   }
 
+  // Same generation guard as the month arrows: the chips are tappable faster than the
+  // network answers, and a late answer for the range you left would repaint the card.
+  let analysisSeq = 0;
+
+  async function loadAnalysis() {
+    const seq = ++analysisSeq;
+    try {
+      const [weekRows, sliceRows] = await Promise.all([
+        getJson(`stats?type=progress&metric=${aMetric}&range=${aRange}`),
+        getJson(`stats?type=breakdown&by=${aBy}&metric=${aMetric}&range=${aRange}`),
+      ]);
+      if (seq !== analysisSeq) return;
+      analysisWeeks = weekRows;
+      analysisSlices = sliceRows;
+    } catch (e) {
+      if (seq !== analysisSeq) return;
+      error = 'Could not load the analysis.';
+      console.error(e);
+    }
+  }
+
+  async function setAnalysis(next) {
+    aMetric = next.metric ?? aMetric;
+    aRange = next.range ?? aRange;
+    aBy = next.by ?? aBy;
+    await loadAnalysis();
+  }
+
+  // Weeks the bar chart is drawn from. Every bucket carries all three metrics, so
+  // switching metric is a repaint and not a second request.
+  $: weekPoints = analysisWeeks.map((w) => ({ date: w.week_start, value: w[aMetric] || 0 }));
+  $: activeAnalysis = ANALYSIS_METRICS.find((m) => m.key === aMetric) || ANALYSIS_METRICS[0];
+
   async function loadExercises() {
     return getJson(`exercises?orderBy=recent${categoryFilter ? `&categoryId=${categoryFilter}` : ''}`);
   }
@@ -116,7 +172,9 @@
   // change, so a save refreshes all three instead of only the one it touched.
   async function afterWorkoutEdit() {
     try {
-      [exercises, categories] = await Promise.all([loadExercises(), loadCategories()]);
+      // A rename or a recolour moves the donut's labels and slices, so the analysis cards
+      // refresh with the library rather than going stale under a card that did not move.
+      [exercises, categories] = await Promise.all([loadExercises(), loadCategories(), loadAnalysis()]);
       // A chip filtering on a category that has just been deleted would list nothing.
       if (categoryFilter && !categories.some((c) => c.id === categoryFilter)) {
         categoryFilter = null;
@@ -164,16 +222,6 @@
 
   async function reloadExercise() {
     if (openExerciseId) overview = await getJson(`stats?type=exercise&exerciseId=${openExerciseId}&range=${range}`);
-  }
-
-  function kg(value) {
-    return `${Math.round((value || 0) * 100) / 100} kg`;
-  }
-
-  // Grouped, unlike kg(): a month grid's tooltips reach six digits, where "128600 kg" is
-  // unreadable at a glance.
-  function grouped(value) {
-    return String(Math.round(value || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
   }
 
   function cellTitle(day) {
@@ -425,6 +473,52 @@
         {/each}
         </div>
       {/if}
+
+      <div class="analysis-grid">
+        <section class="card analysis">
+          <p class="section-title">Analysis</p>
+          <div class="controls">
+            <div class="seg">
+              {#each ANALYSIS_METRICS as m}
+                <button class="seg-btn" class:active={aMetric === m.key} on:click={() => setAnalysis({ metric: m.key })}>{m.label}</button>
+              {/each}
+            </div>
+            <div class="seg">
+              {#each RANGES as r}
+                <button class="seg-btn small" class:active={aRange === r} on:click={() => setAnalysis({ range: r })}>{r}</button>
+              {/each}
+            </div>
+          </div>
+          <WorkoutGraph
+            points={weekPoints}
+            color={activeAnalysis.color}
+            valueSuffix={activeAnalysis.suffix}
+            seriesLabel={activeAnalysis.label}
+            bars={true}
+            hint="week"
+            height={176}
+          />
+        </section>
+
+        <section class="card breakdown">
+          <div class="bd-head">
+            <p class="section-title">Breakdown</p>
+            <div class="seg">
+              {#each BREAKDOWN_BY as b}
+                <button class="seg-btn small" class:active={aBy === b.key} on:click={() => setAnalysis({ by: b.key })}>{b.label}</button>
+              {/each}
+            </div>
+          </div>
+          <!-- an exercise slice opens the same drill-down the library rows open; a muscle
+               slice is the donut already, so there is nothing below it to go to -->
+          <WorkoutBreakdown
+            slices={analysisSlices}
+            valueSuffix={activeAnalysis.suffix}
+            seriesLabel={activeAnalysis.label}
+            openRow={aBy === 'exercise' ? (key) => openExercise(Number(key)) : null}
+          />
+        </section>
+      </div>
     {:else if view === 'pbs'}
       <p class="section-title">Recent records</p>
       {#if pbs.events.length}
@@ -945,6 +1039,34 @@
     flex-shrink: 0;
   }
 
+  /* The graph and the donut answer the same question, so they stack on a phone and go
+     side by side where there is room to read both at once. */
+  .analysis-grid {
+    margin-top: 4px;
+  }
+
+  .analysis > .section-title:first-child {
+    margin: 0 4px 4px;
+  }
+
+  .bd-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .bd-head .section-title {
+    margin: 0 4px;
+  }
+
+  /* Chips here shrink to their labels instead of stretching across a full-width row, so
+     without their own padding they sit on top of each other. */
+  .bd-head .seg-btn {
+    padding: 0 12px;
+  }
+
   .month-head {
     display: flex;
     align-items: center;
@@ -1178,6 +1300,26 @@
     .cell {
       min-height: 46px;
       font-size: 14px;
+    }
+
+    .analysis-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      align-items: start;
+    }
+
+    /* In a grid the card's own bottom margin would stack on the gap and pull the pair off
+       the month card's flush edge. */
+    .analysis-grid > .card {
+      margin-bottom: 0;
+    }
+
+    /* Only the first seg stretches in the drill-down's control row; here both do, or the
+       range chips get pushed to text width and overlap each other. */
+    .analysis .controls .seg {
+      flex: 1;
+      min-width: 0;
     }
   }
 </style>

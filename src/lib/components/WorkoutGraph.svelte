@@ -9,6 +9,10 @@
   export let height = 168;
   export let valueSuffix = '';
   export let seriesLabel = 'value';
+  // Weekly buckets are discrete: a line between them would invent the weeks you skipped.
+  // Opt-in so the exercise drill-down keeps drawing the exact curve it drew before.
+  export let bars = false;
+  export let hint = 'open day';
 
   const dispatch = createEventDispatcher();
 
@@ -22,9 +26,9 @@
   let hovered = -1;
 
   $: series = points.filter((p) => Number.isFinite(p.value));
-  $: chart = buildChart(series, height, boxW);
+  $: chart = buildChart(series, height, boxW, bars);
 
-  function buildChart(points, height, width) {
+  function buildChart(points, height, width, bars) {
     if (points.length === 0) return null;
 
     const values = points.map((p) => p.value);
@@ -33,17 +37,33 @@
     const span = rawMax - rawMin;
     // Padded floor rather than a hard zero: the interesting movement in a lift
     // history is in the top 20% of the range, and zero-flattening hides it.
-    const floor = span > 0 ? Math.max(0, rawMin - span * 0.18) : Math.max(0, rawMax * 0.8);
+    // Bars are exempt — a bar's height is the only thing saying "this week",
+    // so a floating floor would make 400 kg read as 2000.
+    const floor = bars ? 0 : span > 0 ? Math.max(0, rawMin - span * 0.18) : Math.max(0, rawMax * 0.8);
     const ceil = span > 0 ? rawMax + span * 0.12 : Math.max(1, rawMax * 1.2);
 
     const innerW = width - PAD_L - PAD_R;
     const innerH = height - PAD_T - PAD_B;
-    const x = (i) => (points.length === 1 ? PAD_L + innerW / 2 : PAD_L + (i / (points.length - 1)) * innerW);
+    // Each bar owns a band, so the first and last stand fully inside the plot instead of
+    // hanging off its edges the way a line's end points are allowed to.
+    const band = innerW / points.length;
+    const x = (i) =>
+      bars
+        ? PAD_L + band * (i + 0.5)
+        : points.length === 1
+          ? PAD_L + innerW / 2
+          : PAD_L + (i / (points.length - 1)) * innerW;
     const y = (v) => PAD_T + innerH - ((v - floor) / (ceil - floor || 1)) * innerH;
 
     const coords = points.map((p, i) => [x(i), y(p.value)]);
     const line = coords.map(([cx, cy], i) => `${i === 0 ? 'M' : 'L'}${cx.toFixed(1)},${cy.toFixed(1)}`).join(' ');
     const area = `${line} L${coords[coords.length - 1][0].toFixed(1)},${(PAD_T + innerH).toFixed(1)} L${coords[0][0].toFixed(1)},${(PAD_T + innerH).toFixed(1)} Z`;
+
+    const barW = Math.max(2, Math.min(band * 0.72, 26));
+    const rects = coords.map(([cx, cy], i) => {
+      const h = PAD_T + innerH - cy;
+      return { x: cx - barW / 2, y: cy, w: barW, h: points[i].value > 0 ? Math.max(2, h) : 0, value: points[i].value };
+    });
 
     const grid = [0, 0.5, 1].map((t) => ({
       y: PAD_T + innerH * t,
@@ -58,6 +78,7 @@
       coords,
       line,
       area,
+      rects,
       grid,
       floor,
       ceil,
@@ -94,10 +115,18 @@
   // A point is a session, so tapping one is the shortest way from a curve back to the
   // day that produced it. Nothing here is reachable only through the pointer: the
   // rep-max table and PR list below carry the same numbers, and History lists the days.
+  // A weekly bar belongs to seven days, not one, so it has no day to open.
   function selectPoint(event) {
+    if (bars) return;
     pickPoint(event);
     const point = series[hovered];
     if (point) dispatch('select', { date: point.date, value: point.value, index: hovered });
+  }
+
+  function tipDate(point) {
+    return bars
+      ? `${dayjs(point.date).format('D MMM')} – ${dayjs(point.date).add(6, 'day').format('D MMM')}`
+      : dayjs(point.date).format('D MMM YYYY');
   }
   function format(value) {
     const rounded = Math.round(value * 100) / 100;
@@ -106,7 +135,7 @@
 </script>
 
 {#if chart}
-  <div class="chart" bind:clientWidth={boxW}>
+  <div class="chart" class:bars bind:clientWidth={boxW}>
     <!-- svelte-ignore a11y-click-events-have-key-events -->
     <!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
     <!-- every number in this graph is also in the rep-max table / PR list -->
@@ -125,20 +154,39 @@
         <text x={PAD_L - 6} y={g.y + 3} text-anchor="end" font-size="9" fill="#6c7086">{g.label}</text>
       {/each}
 
-      <path d={chart.area} fill={color} fill-opacity="0.12" />
-      <path d={chart.line} fill="none" stroke={color} stroke-width="2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
+      {#if bars}
+        {#each chart.rects as r, i}
+          <!-- a zero week still gets its column of empty plot: the gap is the number -->
+          {#if r.h > 0}
+            <rect
+              x={r.x}
+              y={r.y}
+              width={r.w}
+              height={r.h}
+              rx="1.5"
+              fill={color}
+              fill-opacity={hovered === i ? 1 : 0.75}
+            >
+              <title>{format(r.value)}{valueSuffix}</title>
+            </rect>
+          {/if}
+        {/each}
+      {:else}
+        <path d={chart.area} fill={color} fill-opacity="0.12" />
+        <path d={chart.line} fill="none" stroke={color} stroke-width="2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
 
-      {#each chart.coords as [cx, cy], i}
-        <circle
-          cx={cx}
-          cy={cy}
-          r={hovered === i ? 4 : 2.5}
-          fill={hovered === i ? color : '#1e1e2e'}
-          stroke={color}
-          stroke-width="1.5"
-          vector-effect="non-scaling-stroke"
-        />
-      {/each}
+        {#each chart.coords as [cx, cy], i}
+          <circle
+            cx={cx}
+            cy={cy}
+            r={hovered === i ? 4 : 2.5}
+            fill={hovered === i ? color : '#1e1e2e'}
+            stroke={color}
+            stroke-width="1.5"
+            vector-effect="non-scaling-stroke"
+          />
+        {/each}
+      {/if}
 
       {#each chart.ticks as t}
         <text x={t.x} y={height - 7} text-anchor="middle" font-size="9" fill="#6c7086">{t.label}</text>
@@ -148,7 +196,7 @@
     {#if hovered >= 0 && series[hovered]}
       <div class="tip" style="left: {(chart.coords[hovered][0] / chart.width) * 100}%">
         <span class="tip-value">{format(series[hovered].value)}{valueSuffix}</span>
-        <span class="tip-date">{dayjs(series[hovered].date).format('D MMM YYYY')} · open day</span>
+        <span class="tip-date">{tipDate(series[hovered])} · {hint}</span>
       </div>
     {/if}
   </div>
@@ -169,6 +217,11 @@
     touch-action: pan-y;
     /* The whole plot is a hit target for "open that day", so it should look like one. */
     cursor: pointer;
+  }
+
+  /* A bar has nothing to open, so it must not promise a pointer. */
+  .chart.bars svg {
+    cursor: default;
   }
 
   .tip {

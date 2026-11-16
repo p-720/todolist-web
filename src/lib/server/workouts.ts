@@ -5,7 +5,7 @@
 // src/lib/workout-math.js so the same numbers can be asserted without a browser.
 import { getDb, getSetting } from "./db.ts";
 import { DEFAULT_GROUP_NAME } from "./workout-ddl.js";
-import { e1rm, prEvents, repMaxTable } from "../workout-math.js";
+import { breakdown, e1rm, fillWeeks, prEvents, repMaxTable, volumeByWeek } from "../workout-math.js";
 
 function now() {
 	return new Date().toISOString().replace("T", " ").substring(0, 19);
@@ -19,6 +19,14 @@ function rangeFrom(range) {
 	const d = new Date();
 	d.setDate(d.getDate() - days);
 	return d.toISOString().substring(0, 10);
+}
+
+// Local calendar today, not toISOString(): the dates in the DB are the user's calendar
+// days, and a UTC today is yesterday for anyone east of Greenwich — which would cut the
+// week you are standing in off the end of the weekly graph.
+function todayLocal() {
+	const d = new Date();
+	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 function round2(value) {
@@ -377,19 +385,21 @@ function sessionExerciseFor(userId, date, exerciseId, groupId) {
 
 // --- sets -------------------------------------------------------------------
 
-export function getAllSets(userId) {
+export function getAllSets(userId, { from } = {}) {
 	const db = getDb();
+	// No `is_complete` filter anywhere in these rows: a set you saved counts whether or not
+	// you ticked it done. `date >= from` is the only narrowing these rollups do.
 	return db
 		.prepare(
 			`SELECT s.id, s.exercise_id AS exerciseId, e.name AS exerciseName, s.date,
-                s.weight_kg AS weight, s.reps, s.is_complete AS isComplete, s.date,
+                s.weight_kg AS weight, s.reps, s.is_complete AS isComplete,
                 e.category_id AS categoryId, c.name AS categoryName
            FROM workout_sets s
            JOIN exercises e ON e.id = s.exercise_id
            LEFT JOIN exercise_categories c ON c.id = e.category_id
-          WHERE s.user_id = ?`,
+          WHERE s.user_id = ?${from ? " AND s.date >= ?" : ""}`,
 		)
-		.all(userId);
+		.all(...(from ? [userId, from] : [userId]));
 }
 
 export function getSetsForExercise(userId, exerciseId) {
@@ -798,6 +808,41 @@ export function getWorkoutCalendar(userId, { month } = {}) {
 			categories: (dots.get(d.id) ?? []).slice(0, 3),
 		})),
 	};
+}
+
+// --- over-time analysis ------------------------------------------------------
+
+// A donut with 29 wedges is unreadable, so the tail past the first 8 slices is one slice.
+const TOP_SLICES = 8;
+
+// One row per Monday in the window, oldest first — including the Mondays with nothing on
+// them, which `fillWeeks` adds back. `range=all` runs from the first day ever logged, so
+// the graph's own x-axis is the whole history rather than a window the user cannot see.
+export function getWorkoutProgress(userId, { range } = {}) {
+	const db = getDb();
+	const from = rangeFrom(range);
+	const weeks = volumeByWeek(getAllSets(userId, { from }));
+	const start = from ?? db.prepare("SELECT MIN(date) AS d FROM workout_sets WHERE user_id = ?").get(userId)?.d;
+	return fillWeeks(weeks, { from: start, to: todayLocal() }).map((w) => ({
+		week_start: w.weekStart,
+		volume: w.volume,
+		sets: w.sets,
+		reps: w.reps,
+		active_days: w.days,
+	}));
+}
+
+export function getWorkoutBreakdown(userId, { by = "category", metric = "volume", range } = {}) {
+	// id-keyed so the pure rollup can look up both the label and the colour of a slice;
+	// an exercise slice wears the colour of the category it sits in.
+	const categories = Object.fromEntries(getExerciseCategories(userId).map((c) => [c.id, c]));
+	return breakdown(getAllSets(userId, { from: rangeFrom(range) }), {
+		by,
+		metric,
+		categories,
+		top: TOP_SLICES,
+		withColor: true,
+	});
 }
 
 export function getWorkoutSummary(userId) {

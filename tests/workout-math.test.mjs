@@ -11,6 +11,7 @@ import {
 	volume,
 	totalVolume,
 	volumeByWeek,
+	fillWeeks,
 	breakdown,
 	weekStart,
 	bestRepsForWeight,
@@ -73,6 +74,49 @@ assert.deepEqual(volumeByWeek(weekSets), [
 assert.deepEqual(volumeByWeek(weekSets, "2026-01-10"), volumeByWeek(weekSets));
 assert.deepEqual(volumeByWeek([]), []);
 
+// fillWeeks — a week you skipped stays on the chart as a zero rather than vanishing.
+const sparseWeeks = volumeByWeek([
+	{ id: 1, exerciseId: 1, exerciseName: "Squat", date: "2025-12-22", weight: 10, reps: 5 },
+	{ id: 2, exerciseId: 1, exerciseName: "Squat", date: "2026-01-05", weight: 10, reps: 5 },
+]);
+assert.deepEqual(sparseWeeks.map((w) => w.weekStart), ["2025-12-22", "2026-01-05"]);
+assert.deepEqual(fillWeeks(sparseWeeks, { from: "2025-12-22", to: "2026-01-11" }), [
+	{ weekStart: "2025-12-22", volume: 50, sets: 1, reps: 5, days: 1 },
+	{ weekStart: "2025-12-29", volume: 0, sets: 0, reps: 0, days: 0 },
+	{ weekStart: "2026-01-05", volume: 50, sets: 1, reps: 5, days: 1 },
+]);
+// `from` and `to` are any day in the window: a 30-day range that starts on a Wednesday
+// still reports whole weeks, or the last bar would be a partial week beside full ones.
+assert.deepEqual(
+	fillWeeks(sparseWeeks, { from: "2025-12-24", to: "2026-01-12" }).map((w) => w.weekStart),
+	["2025-12-22", "2025-12-29", "2026-01-05", "2026-01-12"],
+);
+// no window given: the data's own first and last week, so interior gaps fill but the
+// chart does not run out into a year of zeros on either side
+assert.deepEqual(fillWeeks(sparseWeeks).map((w) => [w.weekStart, w.volume]), [
+	["2025-12-22", 50],
+	["2025-12-29", 0],
+	["2026-01-05", 50],
+]);
+// an empty range still draws the weeks it was asked about
+assert.deepEqual(fillWeeks([], { from: "2026-01-05", to: "2026-01-18" }), [
+	{ weekStart: "2026-01-05", volume: 0, sets: 0, reps: 0, days: 0 },
+	{ weekStart: "2026-01-12", volume: 0, sets: 0, reps: 0, days: 0 },
+]);
+assert.deepEqual(fillWeeks([]), []);
+assert.deepEqual(fillWeeks(null, { from: "2026-01-05", to: "2026-01-05" }), [
+	{ weekStart: "2026-01-05", volume: 0, sets: 0, reps: 0, days: 0 },
+]);
+// across a year boundary, and the year keeps up with the Monday it came from
+assert.deepEqual(
+	fillWeeks([], { from: "2025-12-28", to: "2026-01-04" }).map((w) => w.weekStart),
+	["2025-12-22", "2025-12-29"],
+);
+
+const sparseBefore = structuredClone(sparseWeeks);
+fillWeeks(sparseWeeks, { from: "2025-12-22", to: "2026-02-01" });
+assert.deepEqual(sparseWeeks, sparseBefore);
+
 // breakdown — category labels via the categories map, fallbacks, all metrics
 const bdSets = [
 	{ id: 1, exerciseId: 10, exerciseName: "Squat", date: "2024-01-01", weight: 100, reps: 5, categoryId: 1, categoryName: "Lower" },
@@ -106,6 +150,57 @@ const byCatSets = breakdown(bdSets, { metric: "sets" });
 assert.deepEqual(byCatSets.map((r) => r.value), [1, 1, 1]);
 assert.ok(Math.abs(byCatSets.reduce((a, r) => a + r.share, 0) - 1) < 0.01);
 assert.deepEqual(breakdown([]), []);
+
+// breakdown with colours — a category wears its own colour, an exercise wears its
+// category's, and a slice with nothing to wear falls back to the app's muted grey.
+const colourSets = [
+	{ id: 1, exerciseId: 11, exerciseName: "Squat", date: "2024-01-01", weight: 100, reps: 5, categoryId: 1 },
+	{ id: 2, exerciseId: 12, exerciseName: "Bench", date: "2024-01-02", weight: 60, reps: 8, categoryId: 2 },
+	{ id: 3, exerciseId: 13, exerciseName: "Fly", date: "2024-01-03", weight: 20, reps: 10, categoryId: 2 },
+	{ id: 4, exerciseId: 14, exerciseName: "Mystery", date: "2024-01-04", weight: 10, reps: 10, categoryId: null },
+];
+const colourMap = { 1: { name: "Legs", color: "#54b2b6" }, 2: { name: "Upper", color: "#c0392b" } };
+assert.deepEqual(breakdown(colourSets, { categories: colourMap, withColor: true }), [
+	{ key: "2", label: "Upper", value: 680, share: 0.5313, color: "#c0392b" },
+	{ key: "1", label: "Legs", value: 500, share: 0.3906, color: "#54b2b6" },
+	{ key: "0", label: "Uncategorised", value: 100, share: 0.0781, color: "#6c7086" },
+]);
+assert.deepEqual(
+	breakdown(colourSets, { by: "exercise", categories: colourMap, withColor: true }).map((r) => [r.label, r.color]),
+	[["Squat", "#54b2b6"], ["Bench", "#c0392b"], ["Fly", "#c0392b"], ["Mystery", "#6c7086"]],
+);
+// without the flag the rows are exactly what they were before it existed
+assert.deepEqual(breakdown(colourSets, { categories: colourMap }).map((r) => Object.keys(r)), [
+	["key", "label", "value", "share"],
+	["key", "label", "value", "share"],
+	["key", "label", "value", "share"],
+]);
+
+// breakdown with a top — the 21st-strongest exercise is not worth a wedge of its own
+const tailSets = Array.from({ length: 10 }, (_, i) => ({
+	id: i + 1,
+	exerciseId: i + 1,
+	exerciseName: `Ex${i + 1}`,
+	date: "2024-01-01",
+	weight: (10 - i) * 10,
+	reps: 1,
+	categoryId: 1,
+}));
+const collapsed = breakdown(tailSets, { by: "exercise", top: 3, categories: colourMap, withColor: true });
+assert.equal(collapsed.length, 4);
+assert.deepEqual(collapsed.map((r) => [r.label, r.value]), [["Ex1", 100], ["Ex2", 90], ["Ex3", 80], ["Other", 280]]);
+assert.deepEqual(collapsed.at(-1), { key: "other", label: "Other", value: 280, share: 0.5091, color: "#6c7086" });
+// the collapse has to keep the shares adding up, or the legend lies
+assert.ok(Math.abs(collapsed.reduce((a, r) => a + r.share, 0) - 1) < 1e-9);
+// a tail shorter than the cap collapses nothing and adds no `Other`
+assert.equal(breakdown(tailSets, { by: "exercise", top: 10 }).length, 10);
+assert.equal(breakdown(tailSets, { by: "exercise", top: 20 }).length, 10);
+// the collapse counts whatever metric was asked for, and the label tie-break still
+// decides which of a set of equal slices survives the cut
+assert.deepEqual(
+	breakdown(tailSets, { by: "exercise", metric: "sets", top: 3 }).map((r) => [r.label, r.value]),
+	[["Ex1", 1], ["Ex10", 1], ["Ex2", 1], ["Other", 7]],
+);
 
 // repMaxTable — the reps >= r projection (the subtle rule)
 const projection = [

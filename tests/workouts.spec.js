@@ -3,6 +3,7 @@ import Database from "better-sqlite3";
 import dayjs from "dayjs";
 import path from "node:path";
 import { signUserToken } from "../auth-server.js";
+import { weekStart } from "../src/lib/workout-math.js";
 
 // The app's only login is a password whose hash is the sole copy of it in the repo, so
 // the spec can't derive it. Instead it mints the same `pomo_token` cookie the login
@@ -139,6 +140,58 @@ function allTimeHeaviestDay() {
 }
 
 const monthLabel = (month) => dayjs(`${month}-01`).format("MMMM YYYY");
+
+// Mondays the weekly graph is meant to draw: the week of `from` through the week you are
+// standing in, inclusive. `weekStart` is the app's own, whose Monday rule is pinned in
+// tests/workout-math.test.mjs — a second copy here could drift and still pass.
+function mondayCount(from, to) {
+	let n = 0;
+	for (let w = weekStart(from); w <= weekStart(to); w = dayjs(w).add(7, "day").format("YYYY-MM-DD")) n++;
+	return n;
+}
+
+function firstLoggedDate() {
+	const db = openDb(true);
+	const row = db
+		.prepare("SELECT MIN(s.date) AS d FROM workout_sets s JOIN users u ON u.id = s.user_id WHERE u.username = ?")
+		.get(TEST_USER);
+	db.close();
+	return row.d;
+}
+
+// The category that has ever moved the most tonnage, worked out of the file rather than
+// out of the endpoint the donut draws from. Same no-is_complete filter the app uses.
+function heaviestCategoryAllTime() {
+	const db = openDb(true);
+	const row = db
+		.prepare(
+			`SELECT c.name AS label, SUM(s.weight_kg * s.reps) AS volume,
+                (SELECT SUM(s2.weight_kg * s2.reps) FROM workout_sets s2
+                   JOIN users u2 ON u2.id = s2.user_id WHERE u2.username = ?) AS total
+           FROM workout_sets s
+           JOIN users u ON u.id = s.user_id
+           JOIN exercises e ON e.id = s.exercise_id
+           JOIN exercise_categories c ON c.id = e.category_id
+          WHERE u.username = ?
+          GROUP BY c.id
+          ORDER BY volume DESC
+          LIMIT 1`,
+		)
+		.get(TEST_USER, TEST_USER);
+	db.close();
+	return { label: row.label, volume: row.volume, share: row.volume / row.total };
+}
+
+// The analysis cards sit below the month grid and its day list, so a run has to bring
+// them into the scroller before anything in them can be tapped.
+async function openHistoryAnalysis(page) {
+	await openWorkout(page);
+	await page.getByRole("button", { name: "History" }).click();
+	await page.locator(".analysis-grid").scrollIntoViewIfNeeded();
+}
+
+const metricSeg = (page) => page.locator(".analysis .seg").nth(0);
+const rangeSeg = (page) => page.locator(".analysis .seg").nth(1);
 
 // Same grouping the tooltip uses, spelled out here so a change to the format has to be
 // noticed in two places rather than one.
@@ -780,5 +833,94 @@ test.describe("Workout tab", () => {
 			await expect(page.getByRole("dialog", { name: "Categories" })).toBeVisible();
 			await page.screenshot({ path: `/tmp/categories-${width}.png` });
 		}
+	});
+
+	test("weekly graph: every week in the range is drawn, gaps for the weeks you skipped", async ({ page, request }) => {
+		const headers = { Authorization: `Bearer ${await mintToken()}` };
+		const all = await (await request.get(api("stats?type=progress&metric=volume&range=all"), { headers })).json();
+		const month = await (await request.get(api("stats?type=progress&metric=volume&range=1m"), { headers })).json();
+
+		expect(month.length).toBeGreaterThan(0);
+		expect(all.length).toBeGreaterThan(month.length);
+		// the same Monday-first window the pure rollup defines, edge to edge
+		expect(all.length).toBe(mondayCount(firstLoggedDate(), localDate(0)));
+		expect(all[0].week_start).toBe(weekStart(firstLoggedDate()));
+		expect(all.at(-1).week_start).toBe(weekStart(localDate(0)));
+		expect(Object.keys(all[0]).sort()).toEqual(["active_days", "reps", "sets", "volume", "week_start"]);
+		// a week you did not train in is a row, not a hole in the history
+		expect(all.filter((w) => w.active_days === 0).length).toBeGreaterThan(0);
+
+		await openHistoryAnalysis(page);
+		await rangeSeg(page).getByRole("button", { name: "all" }).click();
+		// one bar per week that moved weight; the rest of the plot is the gaps between them
+		await expect(page.locator(".analysis svg rect")).toHaveCount(all.filter((w) => w.volume > 0).length);
+		// bars rest on a real zero, or a light week reads as a heavy one
+		await expect(page.locator(".analysis svg > text").nth(2)).toHaveText("0");
+
+		await rangeSeg(page).getByRole("button", { name: "1m" }).click();
+		await expect(page.locator(".analysis svg rect")).toHaveCount(month.filter((w) => w.volume > 0).length);
+		await page.screenshot({ path: "/tmp/analysis-weekly.png" });
+	});
+
+	test("the metric chips drive the graph and the donut with the same numbers", async ({ page, request }) => {
+		const headers = { Authorization: `Bearer ${await mintToken()}` };
+		const topRow = async (metric) =>
+			(await (await request.get(api(`stats?type=breakdown&by=category&metric=${metric}&range=all`), { headers })).json())[0];
+
+		await openHistoryAnalysis(page);
+		await rangeSeg(page).getByRole("button", { name: "all" }).click();
+
+		const legendTop = page.locator(".breakdown .legend .lg").first();
+		const byVolume = await topRow("volume");
+		await expect(legendTop.locator(".lg-label")).toHaveText(byVolume.label);
+		await expect(legendTop.locator(".lg-value")).toHaveText(`${grouped(byVolume.value)} kg`);
+		await expect(legendTop.locator(".lg-share")).toHaveText(`${Math.round(byVolume.share * 100)}%`);
+
+		const axis = async () => (await page.locator(".analysis svg > text").allTextContents()).join("|");
+		const axisBefore = await axis();
+
+		await metricSeg(page).getByRole("button", { name: "Sets" }).click();
+
+		const bySets = await topRow("sets");
+		await expect(legendTop.locator(".lg-label")).toHaveText(bySets.label);
+		await expect(legendTop.locator(".lg-value")).toHaveText(grouped(bySets.value));
+		// the weekly graph runs off the same state, so its axis has to have moved with it
+		await expect.poll(axis).not.toBe(axisBefore);
+		await page.screenshot({ path: "/tmp/analysis-metric-sets.png" });
+	});
+
+	test("donut: shares add up, its top wedge is the heaviest category in the file", async ({ page }) => {
+		await openHistoryAnalysis(page);
+		await rangeSeg(page).getByRole("button", { name: "all" }).click();
+
+		const rows = page.locator(".breakdown .legend .lg");
+		await expect(rows.first().locator(".lg-share")).toBeVisible();
+		const shares = (await rows.locator(".lg-share").allTextContents()).map((t) => parseInt(t, 10));
+		// eight rows of rounded percentages can land a point either side of 100 and still
+		// be telling the truth; a row that vanished would not
+		expect(shares.reduce((a, s) => a + s, 0)).toBeGreaterThanOrEqual(97);
+		expect(shares.reduce((a, s) => a + s, 0)).toBeLessThanOrEqual(103);
+
+		const heaviest = heaviestCategoryAllTime();
+		await expect(rows.first().locator(".lg-label")).toHaveText(heaviest.label);
+		await expect(rows.first().locator(".lg-value")).toHaveText(`${grouped(heaviest.volume)} kg`);
+		await expect(rows.first().locator(".lg-share")).toHaveText(`${Math.round(heaviest.share * 100)}%`);
+		// the wedge is the share: as much of the ring as the legend says it is
+		const dash = await page.locator(".breakdown .slice").first().getAttribute("stroke-dasharray");
+		expect(Math.abs(parseFloat(dash) / (2 * Math.PI * 52) - heaviest.share)).toBeLessThan(0.02);
+
+		// exercises outnumber categories, so this is the view where the tail collapses
+		await page.locator(".breakdown .seg").getByRole("button", { name: "Exercise" }).click();
+		await expect(rows).toHaveCount(9);
+		await expect(rows.last().locator(".lg-label")).toHaveText("Other");
+		const collapsed = (await rows.locator(".lg-share").allTextContents()).map((t) => parseInt(t, 10));
+		expect(collapsed.reduce((a, s) => a + s, 0)).toBeGreaterThanOrEqual(97);
+		expect(collapsed.reduce((a, s) => a + s, 0)).toBeLessThanOrEqual(103);
+		await page.screenshot({ path: "/tmp/analysis-donut.png" });
+
+		// an exercise row is a way into the exercise, from the same place the list rows are
+		const name = (await rows.first().locator(".lg-label").textContent()).trim();
+		await rows.first().click();
+		await expect(page.locator(".detail h2")).toHaveText(name);
 	});
 });
