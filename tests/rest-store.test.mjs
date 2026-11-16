@@ -145,7 +145,10 @@ test("pauseRest()/resumeRest() drive the store through a pause", () => {
 });
 
 test("restActive and restProgress track a run all the way to expiry", async () => {
-	configureRest({ duration: 2 });
+	// Six seconds, not two: the first heartbeat lands about a second in, and with a
+	// two-second run a loaded box can publish that heartbeat after the clock has
+	// already expired, so the "still running" assertion below becomes a race.
+	configureRest({ duration: 6 });
 	assert.equal(get(restActive), false, "idle before the rest");
 	assert.equal(get(restProgress), 0);
 
@@ -160,7 +163,7 @@ test("restActive and restProgress track a run all the way to expiry", async () =
 	assert.ok(progress > 0 && progress < 1, `mid-run progress is between the ends, got ${progress}`);
 	assert.equal(progress, 1 - mid.remaining / mid.duration, "the line agrees with the digits on screen");
 
-	await waitFor("expiry", () => state().status === "done");
+	await waitFor("expiry", () => state().status === "done", 9000);
 	assert.equal(state().remaining, 0);
 	assert.equal(get(restActive), false);
 	assert.equal(get(restProgress), 1);
