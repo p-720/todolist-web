@@ -275,6 +275,16 @@ scale, tap targets ≥44px, hover/press feedback on every control, no filler cop
 - **M2** templates, log-a-set, supersets, rest timer, exercise/category CRUD
 - **M3** calendar month grid, breakdown donut, rep-max grid screen, progress graphs
 
+### Implementation order (M3)
+
+- [x] 1. Month grid in History (`stats?type=calendar&month=`, volume-coloured cells, arrows,
+      cell opens its day) — `a072ddb`. `loadMore`/`historyCursor` dropped from the tab; the
+      month arrows are the time travel now. `maxVolume` is all-time so months stay comparable;
+      intensity is a cube root because linear hid 166 of the 215 real days in the palest band.
+- [ ] 2. Weekly progress graph + breakdown donut (`stats?type=progress|breakdown`, metric and
+      range chips shared by both, in History below the grid)
+- [ ] 3. Rep-max grid screen in Records (`stats?type=repmax` already works — UI only)
+
 ### Implementation order (M1)
 
 - [x] 1. `src/lib/server/workout-ddl.js` (shared DDL, imported by `db.ts` AND the import script —
