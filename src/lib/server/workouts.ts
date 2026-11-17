@@ -1312,10 +1312,10 @@ export function getWorkoutSettings(userId) {
 		restNotify: flag(userId, "workout_rest_notify", 0),
 		weightIncrement: settingNumber(userId, "workout_weight_increment", 1),
 		trackPrs: flag(userId, "workout_track_prs"),
-		// Off by default, unlike the rest of the flags here: a set you have logged is not the
-		// same as a set you have finished, and an app that ticks every row as it lands makes the
-		// day look further along than it is. The switch stays for the opposite taste.
-		markComplete: flag(userId, "workout_mark_complete", 0),
+		// On by default: the tick is also what starts the break, so a fresh user who has to tap
+		// it on every set gets the friction first and the reason to keep using it never.
+		// Anyone who logs ahead of themselves turns it off in the settings sheet.
+		markComplete: flag(userId, "workout_mark_complete"),
 	};
 }
 
