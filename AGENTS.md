@@ -43,6 +43,11 @@ LD_LIBRARY_PATH="$LIBS/lib" PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1 \
   node node_modules/@playwright/test/cli.js test tests/workouts.spec.js --project=firefox
 ```
 
+Keep the lib-union path in `~/.local/share/pomotasker/pwlibs` and read it with
+`LIBS=$(cat ~/.local/share/pomotasker/pwlibs)`, not from `/tmp/pwlibs`: `/tmp` gets emptied, and
+when that symlink disappears every test fails with Firefox refusing to start, which looks
+exactly like a broken browser install and nothing like a missing path file.
+
 `tests/workouts.spec.js` needs **no** password: it mints the same `pomo_token` JWT the
 login endpoint would set (`signUserToken` + the user row from `data/pomotasker.db`) and
 injects it as a cookie. `POMOTASK_TEST_PASSWORD` still wins when set, for runs against a
@@ -68,7 +73,7 @@ cp -p /home/andrew/src/pomotasker/data/auth-secret /tmp/pomo-prod/data/   # REQU
 cd /tmp/pomo-prod && PORT=4310 HOST=127.0.0.1 BASE_PATH=/pomotask node server.js &
 
 # POMOTASK_DB points the spec at the copy, so the test writes never touch the real data
-LIBS=$(cat /tmp/pwlibs) LD_LIBRARY_PATH="$LIBS/lib" PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1 \
+LIBS=$(cat ~/.local/share/pomotasker/pwlibs) LD_LIBRARY_PATH="$LIBS/lib" PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1 \
   APP_URL=http://127.0.0.1:4310/pomotask POMOTASK_DB=/tmp/pomo-prod/data/pomotasker.db \
   node node_modules/@playwright/test/cli.js test tests/workouts.spec.js --project=firefox
 ```

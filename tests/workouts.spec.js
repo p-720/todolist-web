@@ -457,20 +457,23 @@ function workoutSettingsRows() {
 }
 
 // A user who has never opened the settings sheet has no workout_* rows at all: the server
-// answers defaults (rest 180s, every flag on, notify off). Tests that read the file directly
-// were quietly asserting "this row exists", which is only true of the dev DB they were written
-// against — against a fresh user, or a server whose DB was migrated before the workout feature
-// existed, they read `undefined` and compared it to the 180 the app actually serves.
+// answers defaults (rest 180s, sound/vibrate/auto-start on, mark-complete and notify off).
+// Tests that read the file directly were quietly asserting "this row exists", which is only
+// true of the dev DB they were written against — against a fresh user, or a server whose DB
+// was migrated before the workout feature existed, they read `undefined` and compared it to
+// the 180 the app actually serves.
 const SETTING_DEFAULTS = {
 	workout_rest_seconds: "180",
 	workout_rest_sound: "1",
 	workout_rest_vibrate: "1",
 	workout_rest_notify: "0",
+	workout_mark_complete: "0",
 };
 
 function workoutSetting(key) {
 	const db = openDb(true);
-	const value = db.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value;
+	const user = db.prepare("SELECT id FROM users WHERE username = ?").get(TEST_USER);
+	const value = db.prepare("SELECT value FROM settings WHERE user_id = ? AND key = ?").get(user.id, key)?.value;
 	db.close();
 	return value;
 }
@@ -483,6 +486,15 @@ function setWorkoutSetting(key, value) {
 	db.prepare(
 		"INSERT INTO settings (user_id, key, value, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
 	).run(user.id, key, String(value), new Date().toISOString().replace("T", " ").substring(0, 19));
+	db.close();
+}
+
+// The "has never opened the sheet" state, made real: defaults only mean anything if a fresh
+// user really has no rows, and deleting them all is how this asks the question.
+function clearWorkoutSettings() {
+	const db = openDb();
+	const user = db.prepare("SELECT id FROM users WHERE username = ?").get(TEST_USER);
+	db.prepare("DELETE FROM settings WHERE user_id = ? AND key LIKE 'workout_%'").run(user.id);
 	db.close();
 }
 
@@ -883,16 +895,22 @@ test.describe("Workout tab", () => {
 				return body.exercises[0].sets.at(-1).reps;
 			}).toBe(5);
 
-			// Ticking a set is "that one is done", which is what arms the break. A set
-			// logged with markComplete on arrives already ticked, so un-tick and re-tick:
-			// the re-tick is the "I fixed a mistake, give me my break back" case.
-			await logged.locator(".tool.tick").click();
+			// A set you log is not automatically a set you finished, and with no
+			// `workout_mark_complete` row that is the default: the row lands unticked, and the
+			// tick is the thing that says "that one is done" and arms the break.
 			await expect(logged).not.toHaveClass(/done/);
-			await expect(page.locator(".rest-slot .rest")).toHaveCount(0);
-
 			await logged.locator(".tool.tick").click();
 			await expect(logged).toHaveClass(/done/);
 			await expect(page.locator(".rest-slot .rest")).toBeVisible();
+
+			// Un-ticking says "that was a mistake" and takes the tick away; the re-tick is the
+			// "no, it is done, give me my break back" case. A break already running is not taken
+			// back with the tick, so this also proves a second tick does not arm a second clock.
+			await logged.locator(".tool.tick").click();
+			await expect(logged).not.toHaveClass(/done/);
+			await logged.locator(".tool.tick").click();
+			await expect(logged).toHaveClass(/done/);
+			await expect(page.locator(".rest-slot .rest")).toHaveCount(1);
 			await page.locator(".rest-slot .mini").last().click();
 
 			const withPlan = await page.locator(".ex").count();
@@ -2112,6 +2130,59 @@ test.describe("Workout tab", () => {
 			await expect(page.locator(".rest-slot .rest-time")).toHaveText(/^0:4\d/);
 			await expect(first.locator(".rest-set")).toHaveAttribute("title", "Rest 45s");
 			await page.screenshot({ path: "/tmp/settings-390-after.png" });
+		} finally {
+			restoreWorkoutSettings(saved);
+			await wipeDay(date);
+		}
+	});
+
+	// What a brand-new user gets, asserted rather than assumed. The server this was deployed to
+	// had never held a single workout_* row, so "no rows" is not the odd case - it is the case.
+	test("with no workout settings rows at all, the defaults are what a first session needs", async ({ page, request }) => {
+		const saved = workoutSettingsRows();
+		const date = localDate(14);
+		await wipeDay(date);
+		try {
+			clearWorkoutSettings();
+			const headers = { Authorization: `Bearer ${await mintToken()}` };
+			const body = await (await request.get(api("settings"), { headers })).json();
+			expect(body).toMatchObject({
+				restSeconds: 180,
+				restSound: true,
+				restVibrate: true,
+				restAutoStart: true,
+				restNotify: false,
+				markComplete: false,
+				weightIncrement: 1,
+				trackPrs: true,
+			});
+
+			// And the sheet reads the same defaults rather than blanks or a stale guess: this is
+			// the first time anyone has looked at the user's settings, so it is what they see.
+			await openDay(page, date);
+			await page.getByRole("button", { name: "Workout settings" }).click();
+			await expect(settingsSheet(page)).toBeVisible();
+			await expect(settingsSheet(page).locator("input.num")).toHaveValue("180");
+			await expect(settingsToggle(page, "Mark sets complete")).toHaveAttribute("aria-checked", "false");
+			await expect(settingsToggle(page, "Sound when the break ends")).toHaveAttribute("aria-checked", "true");
+			await expect(settingsToggle(page, "Notify when the break")).toHaveAttribute("aria-checked", "false");
+			await page.screenshot({ path: "/tmp/settings-defaults.png" });
+
+			// The default is the behaviour, not just the label: a set logged with nothing ever
+			// configured arrives unticked.
+			await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
+			await page.getByRole("button", { name: "＋ Exercise" }).click();
+			await page.locator(".sheet .search").fill(SETTINGS_SUBJECT);
+			await page.locator(".sheet .row").first().click();
+			await expect(page.locator(".ex")).toHaveCount(1);
+			const first = page.locator(".ex").first();
+			const seeded = await first.locator(".set-row").count();
+			await first.locator(".entry .num").first().fill("25");
+			await first.locator(".entry .num").nth(1).fill("12");
+			await first.locator(".log").click();
+			await expect(first.locator(".set-row")).toHaveCount(seeded + 1);
+			await expect(first.locator(".set-row").nth(seeded)).not.toHaveClass(/\bdone\b/);
+			await expect(first.locator(".set-row").nth(seeded).locator(".tool.tick")).toHaveAccessibleName(/Mark set \d+ done$/);
 		} finally {
 			restoreWorkoutSettings(saved);
 			await wipeDay(date);

@@ -20,7 +20,7 @@
   let loading = true;
   let error = '';
   let day = { groups: [], exercises: [] };
-  let settings = { restSeconds: 180, restAutoStart: true, restVibrate: true, restSound: true, restNotify: false, weightIncrement: 1, markComplete: true };
+  let settings = { restSeconds: 180, restAutoStart: true, restVibrate: true, restSound: true, restNotify: false, weightIncrement: 1, markComplete: false };
   let draft = {};
   // set.id -> { weight, reps } as strings, because a number input fights you while
   // you type "22.". Committed on change; the server's answer overwrites it then.

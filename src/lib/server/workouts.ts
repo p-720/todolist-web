@@ -1312,7 +1312,10 @@ export function getWorkoutSettings(userId) {
 		restNotify: flag(userId, "workout_rest_notify", 0),
 		weightIncrement: settingNumber(userId, "workout_weight_increment", 1),
 		trackPrs: flag(userId, "workout_track_prs"),
-		markComplete: flag(userId, "workout_mark_complete"),
+		// Off by default, unlike the rest of the flags here: a set you have logged is not the
+		// same as a set you have finished, and an app that ticks every row as it lands makes the
+		// day look further along than it is. The switch stays for the opposite taste.
+		markComplete: flag(userId, "workout_mark_complete", 0),
 	};
 }
 
