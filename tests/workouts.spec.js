@@ -457,17 +457,18 @@ function workoutSettingsRows() {
 }
 
 // A user who has never opened the settings sheet has no workout_* rows at all: the server
-// answers defaults (rest 180s, sound/vibrate/auto-start on, mark-complete and notify off).
+// answers defaults (rest 180s, every flag on, notify off).
 // Tests that read the file directly were quietly asserting "this row exists", which is only
 // true of the dev DB they were written against — against a fresh user, or a server whose DB
 // was migrated before the workout feature existed, they read `undefined` and compared it to
-// the 180 the app actually serves.
+// the 180 the app actually serves. So the shipped default is written down here next to the
+// reader, and `??` has to remember it.
 const SETTING_DEFAULTS = {
 	workout_rest_seconds: "180",
 	workout_rest_sound: "1",
 	workout_rest_vibrate: "1",
 	workout_rest_notify: "0",
-	workout_mark_complete: "0",
+	workout_mark_complete: "1",
 };
 
 function workoutSetting(key) {
@@ -895,19 +896,21 @@ test.describe("Workout tab", () => {
 				return body.exercises[0].sets.at(-1).reps;
 			}).toBe(5);
 
-			// A set you log is not automatically a set you finished, and with no
-			// `workout_mark_complete` row that is the default: the row lands unticked, and the
-			// tick is the thing that says "that one is done" and arms the break.
+			// A set logged with "mark sets complete" on — the shipped default — arrives already
+			// ticked, so un-tick and re-tick: the re-tick is the "I fixed a mistake, give me my
+			// break back" case.
+			await logged.locator(".tool.tick").click();
 			await expect(logged).not.toHaveClass(/done/);
 			await logged.locator(".tool.tick").click();
 			await expect(logged).toHaveClass(/done/);
 			await expect(page.locator(".rest-slot .rest")).toBeVisible();
 
-			// Un-ticking says "that was a mistake" and takes the tick away; the re-tick is the
-			// "no, it is done, give me my break back" case. A break already running is not taken
-			// back with the tick, so this also proves a second tick does not arm a second clock.
+			// Un-ticking takes the tick away but not a break already running. That is a decision
+			// rather than a bug, and this is the assertion that notices if it ever changes; a
+			// re-tick is also still one clock, not two.
 			await logged.locator(".tool.tick").click();
 			await expect(logged).not.toHaveClass(/done/);
+			await expect(page.locator(".rest-slot .rest")).toHaveCount(1);
 			await logged.locator(".tool.tick").click();
 			await expect(logged).toHaveClass(/done/);
 			await expect(page.locator(".rest-slot .rest")).toHaveCount(1);
@@ -1867,7 +1870,10 @@ test.describe("Workout tab", () => {
 		await rangeSeg(page).getByRole("button", { name: "all" }).click();
 
 		const rows = page.locator(".breakdown .legend .lg");
-		await expect(rows.first().locator(".lg-share")).toBeVisible();
+		// `.last()`, not `.first()`: the legend fills in top-down, so waiting on the first row
+		// only guarantees the first row. Reading the shares then has caught 5 of 8 categories and
+		// summed to 86, which looks exactly like a broken breakdown and is nothing of the kind.
+		await expect(rows.last().locator(".lg-share")).toBeVisible();
 		const shares = (await rows.locator(".lg-share").allTextContents()).map((t) => parseInt(t, 10));
 		// eight rows of rounded percentages can land a point either side of 100 and still
 		// be telling the truth; a row that vanished would not
@@ -2122,10 +2128,11 @@ test.describe("Workout tab", () => {
 			await first.locator(".entry .num").nth(1).fill("8");
 			await first.locator(".log").click();
 			await expect(first.locator(".set-row")).toHaveCount(seeded + 1);
-			// A logged set only arms the break while "mark sets complete" is on, so with the
-			// user's own row off the tick is what arms it. Either way it is the set, not the
-			// ⏱ button, that starts this clock.
-			if (workoutSetting("workout_mark_complete") !== "1") await first.locator(".set-row").nth(seeded).locator(".tool.tick").click();
+			// A logged set arms the break only while "mark sets complete" is on, which is the
+			// default a user with no row gets. Either way it is the set, not the ⏱ button, that
+			// starts this clock — hence reading the row with that default applied, not the row.
+			if ((workoutSetting("workout_mark_complete") ?? SETTING_DEFAULTS.workout_mark_complete) !== "1")
+				await first.locator(".set-row").nth(seeded).locator(".tool.tick").click();
 			await expect(page.locator(".rest-slot .rest")).toBeVisible();
 			await expect(page.locator(".rest-slot .rest-time")).toHaveText(/^0:4\d/);
 			await expect(first.locator(".rest-set")).toHaveAttribute("title", "Rest 45s");
@@ -2152,7 +2159,7 @@ test.describe("Workout tab", () => {
 				restVibrate: true,
 				restAutoStart: true,
 				restNotify: false,
-				markComplete: false,
+				markComplete: true,
 				weightIncrement: 1,
 				trackPrs: true,
 			});
@@ -2163,13 +2170,13 @@ test.describe("Workout tab", () => {
 			await page.getByRole("button", { name: "Workout settings" }).click();
 			await expect(settingsSheet(page)).toBeVisible();
 			await expect(settingsSheet(page).locator("input.num")).toHaveValue("180");
-			await expect(settingsToggle(page, "Mark sets complete")).toHaveAttribute("aria-checked", "false");
+			await expect(settingsToggle(page, "Mark sets complete")).toHaveAttribute("aria-checked", "true");
 			await expect(settingsToggle(page, "Sound when the break ends")).toHaveAttribute("aria-checked", "true");
 			await expect(settingsToggle(page, "Notify when the break")).toHaveAttribute("aria-checked", "false");
 			await page.screenshot({ path: "/tmp/settings-defaults.png" });
 
 			// The default is the behaviour, not just the label: a set logged with nothing ever
-			// configured arrives unticked.
+			// configured arrives ticked, and the tick is what arms the break.
 			await page.locator(".scrim").click({ position: { x: 5, y: 5 } });
 			await page.getByRole("button", { name: "＋ Exercise" }).click();
 			await page.locator(".sheet .search").fill(SETTINGS_SUBJECT);
@@ -2181,8 +2188,9 @@ test.describe("Workout tab", () => {
 			await first.locator(".entry .num").nth(1).fill("12");
 			await first.locator(".log").click();
 			await expect(first.locator(".set-row")).toHaveCount(seeded + 1);
-			await expect(first.locator(".set-row").nth(seeded)).not.toHaveClass(/\bdone\b/);
-			await expect(first.locator(".set-row").nth(seeded).locator(".tool.tick")).toHaveAccessibleName(/Mark set \d+ done$/);
+			await expect(first.locator(".set-row").nth(seeded)).toHaveClass(/\bdone\b/);
+			await expect(first.locator(".set-row").nth(seeded).locator(".tool.tick")).toHaveAccessibleName(/Mark set \d+ not done$/);
+			await expect(page.locator(".rest-slot .rest")).toBeVisible();
 		} finally {
 			restoreWorkoutSettings(saved);
 			await wipeDay(date);
