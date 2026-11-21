@@ -1,5 +1,5 @@
 import { json } from "@sveltejs/kit";
-import { addSet } from "$lib/server/workouts";
+import { addSet, prSnapshot } from "$lib/server/workouts";
 import { requireUser } from "$lib/server/auth";
 
 export async function POST({ request }) {
@@ -27,5 +27,11 @@ export async function POST({ request }) {
 		isComplete: !!body.isComplete,
 	});
 	if (result.error) return json({ error: result.error }, { status: result.status });
-	return json(result, { status: 201 });
+	// The log screen's stars and "best ever" hint come from all-time history, so
+	// logging a set has to hand back the refreshed answer as well as the new row.
+	const snapshot = prSnapshot(user.id, body.exerciseId, result.id);
+	return json(
+		{ ...result, prSetIds: snapshot.prSetIds, bestRepsByWeight: snapshot.bestRepsByWeight },
+		{ status: 201 },
+	);
 }

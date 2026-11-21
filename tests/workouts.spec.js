@@ -15,6 +15,7 @@ const TEST_USER = process.env.POMOTASK_TEST_USER || "p720";
 
 /** Rows the spec writes, torn down by name so a failed run cannot pollute history. */
 const SCRATCH_EXERCISE = "Zz Spec Scratch Curl";
+const SCRATCH_PB_EXERCISE = "Zz Spec PB Curl";
 const SCRATCH_RENAMED = "Zz Spec Renamed Curl";
 // Its own name for the multi-device tests: two sockets of one user writing the same
 // exercise is hard enough to debug without it doubling up as another test's subject.
@@ -772,6 +773,20 @@ test.describe("Workout tab", () => {
 			expect(detail.prs.length).toBe(2);
 			expect(detail.repMax.bestE1rm).toBeGreaterThan(0);
 
+			// A write carries the same all-time snapshot the day loader computes, so the
+			// editing tab can repaint stars and the hint without reloading the day.
+			expect(first.prSetIds).toContain(first.id);
+			expect(first.bestRepsByWeight).toContainEqual({ weight: 20, reps: 10 });
+			const patched = await (
+				await request.patch(api(`sets/${third.id}`), { headers, data: { weight: 30, reps: 10 } })
+			).json();
+			expect(patched.prLabel).toBe("New 10-rep max");
+			expect(patched.prSetIds).toEqual([third.id]);
+			expect(patched.bestRepsByWeight).toContainEqual({ weight: 30, reps: 10 });
+			const dayBody = await (await request.get(api(`day?date=${date}`), { headers })).json();
+			const records = dayBody.exercises.find((e) => e.exercise_id === created.id).sets.map((s) => s.isRecord);
+			expect(records).toEqual([false, false, true]);
+
 			await openWorkout(page);
 			await page.getByRole("button", { name: "Exercises" }).click();
 			await expect(page.getByText(SCRATCH_EXERCISE)).toBeVisible();
@@ -779,6 +794,62 @@ test.describe("Workout tab", () => {
 			// Archive alone would leave the row in the library forever, so the spec's own
 			// rows are hard-deleted by the ids it minted.
 			await dropExercise(created.id);
+		}
+	});
+
+	test("editing a set moves the star and refreshes the hint without a refresh", async ({ page, request }) => {
+		const headers = { Authorization: `Bearer ${await mintToken()}` };
+		const created = await (
+			await request.post(api("exercises"), {
+				headers,
+				data: { name: SCRATCH_PB_EXERCISE, weightIncrement: 5 },
+			})
+		).json();
+		expect(created.id).toBeTruthy();
+		const date = localDate(2);
+		await wipeDay(date);
+		try {
+			await request.post(api("sets"), { headers, data: { exerciseId: created.id, date, weight: 20, reps: 10 } });
+			await request.post(api("sets"), { headers, data: { exerciseId: created.id, date, weight: 15, reps: 10 } });
+
+			await openDay(page, date);
+			const ex = page.locator(".ex").first();
+			await expect(ex.locator(".set-row")).toHaveCount(2);
+			await expect(ex.locator(".set-row.record")).toHaveCount(1);
+			await expect(ex.locator(".set-row").first()).toHaveClass(/record/);
+
+			// Two taps of the heavier arrow: 15 -> 20 (a tie, star stays) -> 25 (star
+			// moves). No blur and no reload in between - the tap itself commits.
+			const row = ex.locator(".set-row").nth(1);
+			await row.getByLabel("Increase set 2 weight").click();
+			await expect(row.locator("input").first()).toHaveValue("20");
+			await expect(ex.locator(".set-row").first()).toHaveClass(/record/);
+			await row.getByLabel("Increase set 2 weight").click();
+			await expect(row.locator("input").first()).toHaveValue("25");
+			await expect(row).toHaveClass(/record/);
+			await expect(ex.locator(".set-row.record")).toHaveCount(1);
+			await expect(row.locator(".star")).toBeVisible();
+			await expect(page.locator(".flash")).toContainText("New 10-rep max");
+
+			// The hint comes from the same snapshot, so it cannot still name the old best.
+			await expect(ex.locator(".set-hint").filter({ hasText: "best ever at 25 kg: 10 reps" })).toBeVisible();
+			await expect.poll(async () => {
+				const body = await (await request.get(api(`day?date=${date}`), { headers })).json();
+				return body.exercises[0].sets.at(-1).weight;
+			}).toBe(25);
+
+			// The entry row has no saved set yet: its arrows change the draft only.
+			const entry = ex.locator(".entry");
+			await entry.getByLabel("Weight", { exact: true }).fill("30");
+			await entry.getByLabel("Increase weight").click();
+			await expect(entry.getByLabel("Weight", { exact: true })).toHaveValue("35");
+			await entry.getByLabel("Reps", { exact: true }).fill("5");
+			await entry.getByLabel("Increase reps").click();
+			await expect(entry.getByLabel("Reps", { exact: true })).toHaveValue("6");
+			await expect(ex.locator(".set-row")).toHaveCount(2);
+		} finally {
+			await dropExercise(created.id);
+			await wipeDay(date);
 		}
 	});
 

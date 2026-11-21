@@ -200,6 +200,11 @@
         isComplete: settings.markComplete,
       });
       const sets = (ex.sets || []).concat({ id: res.id, weight, reps, isComplete: !!settings.markComplete, orderIndex: (ex.sets?.length || 0), isRecord: !!res.isRepMax });
+      if (res.prSetIds) {
+        const ids = new Set(res.prSetIds);
+        for (const s of sets) s.isRecord = ids.has(s.id);
+      }
+      if (res.bestRepsByWeight) ex.bestRepsByWeight = res.bestRepsByWeight;
       ex.sets = sets;
       rowDraft = { ...rowDraft, [res.id]: { weight: String(weight), reps: String(reps) } };
       // The next row should offer what you just lifted, not what the previous session
@@ -219,10 +224,43 @@
     }
   }
 
+  // The stepper buttons edit the same strings the inputs are bound to, so they go
+  // through the same rounding the server does instead of accumulating float dust.
+  function stepBy(value, delta, whole = false) {
+    const n = Number(value);
+    const base = Number.isFinite(n) ? n : 0;
+    const next = Math.max(0, base + delta);
+    return String(whole ? Math.round(next) : Math.round(next * 100) / 100);
+  }
+
+  function weightStep(ex) {
+    const own = Number(ex.weight_increment);
+    const step = Number.isFinite(own) && own > 0 ? own : Number(settings.weightIncrement);
+    return Number.isFinite(step) && step > 0 ? step : 1;
+  }
+
+  // A tap is deliberate, so a logged row commits straight away - which is also what
+  // makes the star and hint move in front of you. The entry row has no set yet, so
+  // its arrows only change the draft until Log.
+  function nudgeSet(ex, set, field, direction) {
+    const d = rowDraft[set.id] || { weight: String(set.weight), reps: String(set.reps) };
+    const delta = direction * (field === 'weight' ? weightStep(ex) : 1);
+    rowDraft = { ...rowDraft, [set.id]: { ...d, [field]: stepBy(d[field], delta, field === 'reps') } };
+    saveSet(ex, set);
+  }
+
+  function nudgeDraft(ex, field, direction) {
+    const d = draft[ex.id] || { weight: 0, reps: 0 };
+    const delta = direction * (field === 'weight' ? weightStep(ex) : 1);
+    draft = { ...draft, [ex.id]: { ...d, [field]: stepBy(d[field], delta, field === 'reps') } };
+  }
+
   // Every logged set is an editable row now, so a change to either number commits on
   // blur/Enter. Committed optimistically from the PATCH response instead of reloading
   // the day: a reload rebuilt the rows and stole focus the instant you tabbed out of
-  // the weight box, which makes fixing a typo miserable.
+  // the weight box, which makes fixing a typo miserable. A fast run of arrow taps can
+  // overlap, so only the newest answer is allowed to paint the row.
+  let saveSeq = {};
   async function saveSet(ex, set) {
     const d = rowDraft[set.id];
     if (!d) return;
@@ -234,14 +272,25 @@
       return;
     }
     if (weight === set.weight && reps === set.reps) return;
+    const seq = (saveSeq[set.id] || 0) + 1;
+    saveSeq[set.id] = seq;
     try {
       const res = await send('PATCH', `sets/${set.id}`, { weight, reps });
+      if (seq !== saveSeq[set.id]) return;
+      const wasRecord = set.isRecord;
       set.weight = Math.round(res.set.weight_kg * 100) / 100;
       set.reps = res.set.reps;
       set.isComplete = !!res.set.is_complete;
+      if (res.prSetIds) {
+        const ids = new Set(res.prSetIds);
+        for (const s of ex.sets || []) s.isRecord = ids.has(s.id);
+      }
+      if (res.bestRepsByWeight) ex.bestRepsByWeight = res.bestRepsByWeight;
       day = { ...day };
       broadcast();
+      if (!wasRecord && set.isRecord && res.prLabel) say(res.prLabel);
     } catch {
+      if (seq !== saveSeq[set.id]) return;
       say('Could not save that set.', 'warn');
       rowDraft = { ...rowDraft, [set.id]: { weight: String(set.weight), reps: String(set.reps) } };
     }
@@ -708,23 +757,35 @@
                   {@const hint = hintFor(ex, rowDraft[set.id].weight)}
                   <div class="set-row" class:done={set.isComplete} class:record={set.isRecord}>
                     <span class="set-n">{i + 1}</span>
-                    <input
-                      class="num"
-                      inputmode="decimal"
-                      bind:value={rowDraft[set.id].weight}
-                      on:change={() => saveSet(ex, set)}
-                      on:keydown={(e) => e.key === 'Enter' && e.target.blur()}
-                      aria-label="Set {i + 1} weight"
-                    />
+                    <span class="field">
+                      <input
+                        class="num"
+                        inputmode="decimal"
+                        bind:value={rowDraft[set.id].weight}
+                        on:change={() => saveSet(ex, set)}
+                        on:keydown={(e) => e.key === 'Enter' && e.target.blur()}
+                        aria-label="Set {i + 1} weight"
+                      />
+                      <span class="stepper">
+                        <button class="step" on:click={() => nudgeSet(ex, set, 'weight', 1)} aria-label="Increase set {i + 1} weight">▲</button>
+                        <button class="step" on:click={() => nudgeSet(ex, set, 'weight', -1)} aria-label="Decrease set {i + 1} weight">▼</button>
+                      </span>
+                    </span>
                     <span class="unit">kg</span>
-                    <input
-                      class="num num-reps"
-                      inputmode="numeric"
-                      bind:value={rowDraft[set.id].reps}
-                      on:change={() => saveSet(ex, set)}
-                      on:keydown={(e) => e.key === 'Enter' && e.target.blur()}
-                      aria-label="Set {i + 1} reps"
-                    />
+                    <span class="field">
+                      <input
+                        class="num num-reps"
+                        inputmode="numeric"
+                        bind:value={rowDraft[set.id].reps}
+                        on:change={() => saveSet(ex, set)}
+                        on:keydown={(e) => e.key === 'Enter' && e.target.blur()}
+                        aria-label="Set {i + 1} reps"
+                      />
+                      <span class="stepper">
+                        <button class="step" on:click={() => nudgeSet(ex, set, 'reps', 1)} aria-label="Increase set {i + 1} reps">▲</button>
+                        <button class="step" on:click={() => nudgeSet(ex, set, 'reps', -1)} aria-label="Decrease set {i + 1} reps">▼</button>
+                      </span>
+                    </span>
                     <span class="unit">reps</span>
                     {#if set.isRecord}<span class="star" title="Personal record">★</span>{/if}
                     <span class="set-tools">
@@ -748,21 +809,33 @@
           {/if}
 
           <div class="entry">
-            <input
-              class="num"
-              inputmode="decimal"
-              bind:value={draft[ex.id].weight}
-              on:keydown={(e) => e.key === 'Enter' && addSet(ex)}
-              aria-label="Weight"
-            />
+            <span class="field">
+              <input
+                class="num"
+                inputmode="decimal"
+                bind:value={draft[ex.id].weight}
+                on:keydown={(e) => e.key === 'Enter' && addSet(ex)}
+                aria-label="Weight"
+              />
+              <span class="stepper">
+                <button class="step" on:click={() => nudgeDraft(ex, 'weight', 1)} aria-label="Increase weight">▲</button>
+                <button class="step" on:click={() => nudgeDraft(ex, 'weight', -1)} aria-label="Decrease weight">▼</button>
+              </span>
+            </span>
             <span class="unit">kg</span>
-            <input
-              class="num"
-              inputmode="numeric"
-              bind:value={draft[ex.id].reps}
-              on:keydown={(e) => e.key === 'Enter' && addSet(ex)}
-              aria-label="Reps"
-            />
+            <span class="field">
+              <input
+                class="num"
+                inputmode="numeric"
+                bind:value={draft[ex.id].reps}
+                on:keydown={(e) => e.key === 'Enter' && addSet(ex)}
+                aria-label="Reps"
+              />
+              <span class="stepper">
+                <button class="step" on:click={() => nudgeDraft(ex, 'reps', 1)} aria-label="Increase reps">▲</button>
+                <button class="step" on:click={() => nudgeDraft(ex, 'reps', -1)} aria-label="Decrease reps">▼</button>
+              </span>
+            </span>
             <span class="unit">reps</span>
             <button class="log" on:click={() => addSet(ex)} disabled={busy}>Log</button>
             <button class="rest-set" on:click={() => restFor(ex)} title="Rest {rest}s">⏱ {restLabel(rest)}</button>
@@ -1164,6 +1237,9 @@
     display: flex;
     align-items: center;
     gap: 5px;
+    /* The two stepper stacks do not fit a narrow phone beside the existing
+       tools; let the tools drop to a second line instead of overflowing. */
+    flex-wrap: wrap;
     border: 1px solid transparent;
     border-radius: 10px;
     padding: 2px 4px 2px 0;
@@ -1235,6 +1311,36 @@
   .num:focus {
     outline: none;
     border-color: #b4befe;
+  }
+
+  .field {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .stepper {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .step {
+    width: 24px;
+    height: 27px;
+    padding: 0;
+    background: #1e1e2e;
+    border: 1px solid #45475a;
+    border-radius: 5px;
+    color: #a6adc8;
+    font-size: 9px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .step:hover {
+    border-color: #b4befe;
+    color: #cdd6f4;
   }
 
   .unit {

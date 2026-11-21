@@ -285,6 +285,44 @@ export function ensureSession(userId, date) {
 	};
 }
 
+// Every distinct load ever lifted for the given exercises, with the best reps at each.
+// Batched behind one IN because this is all-time history: a per-exercise version
+// re-scans workout_sets once per exercise on every day load. The one-exercise form
+// is the same query, so a write can refresh the hint without reloading the day.
+export function bestRepsBuckets(userId, exerciseIds) {
+	const buckets = new Map();
+	if (!exerciseIds.length) return buckets;
+	const db = getDb();
+	const rows = db
+		.prepare(
+			`SELECT exercise_id, weight_kg, MAX(reps) AS reps
+          FROM workout_sets
+         WHERE user_id = ? AND exercise_id IN (${exerciseIds.map(() => "?").join(",")})
+           AND weight_kg > 0 AND reps > 0
+         GROUP BY exercise_id, weight_kg
+         ORDER BY weight_kg ASC`,
+		)
+		.all(userId, ...exerciseIds);
+	for (const r of rows) {
+		if (!buckets.has(r.exercise_id)) buckets.set(r.exercise_id, []);
+		buckets.get(r.exercise_id).push({ weight: round2(r.weight_kg), reps: r.reps });
+	}
+	return buckets;
+}
+
+// Everything the log screen derives from an exercise's whole history. The day
+// endpoint computes this once at load; a write has to hand back the same answer,
+// because reloading the day rebuilds the rows under a field someone is typing in.
+export function prSnapshot(userId, exerciseId, setId = null) {
+	const events = prEvents(getSetsForExercise(userId, exerciseId));
+	const event = setId == null ? null : events.find((e) => e.setId === setId);
+	return {
+		prSetIds: events.map((e) => e.setId),
+		prLabel: event ? `New ${event.reps}-rep max` : null,
+		bestRepsByWeight: bestRepsBuckets(userId, [exerciseId]).get(exerciseId) ?? [],
+	};
+}
+
 export function getWorkoutDay(userId, date) {
 	const db = getDb();
 	const session = getSessionRow(userId, date);
@@ -321,27 +359,8 @@ export function getWorkoutDay(userId, date) {
 		if (!setsByExercise.has(s.session_exercise_id)) setsByExercise.set(s.session_exercise_id, []);
 		setsByExercise.get(s.session_exercise_id).push(s);
 	}
-	// Every distinct load ever lifted for these exercises with the best reps at each.
-	// Batched behind one IN, not per exercise: this is all-time history, so the
-	// per-exercise version re-scans workout_sets once per exercise on every day load.
 	const exerciseIds = [...new Set(exercises.map((ex) => ex.exercise_id))];
-	const buckets = new Map();
-	if (exerciseIds.length) {
-		const rows = db
-			.prepare(
-				`SELECT exercise_id, weight_kg, MAX(reps) AS reps
-             FROM workout_sets
-            WHERE user_id = ? AND exercise_id IN (${exerciseIds.map(() => "?").join(",")})
-              AND weight_kg > 0 AND reps > 0
-            GROUP BY exercise_id, weight_kg
-            ORDER BY weight_kg ASC`,
-			)
-			.all(userId, ...exerciseIds);
-		for (const r of rows) {
-			if (!buckets.has(r.exercise_id)) buckets.set(r.exercise_id, []);
-			buckets.get(r.exercise_id).push({ weight: round2(r.weight_kg), reps: r.reps });
-		}
-	}
+	const buckets = bestRepsBuckets(userId, exerciseIds);
 	// Two things the log screen cannot get from the day itself: what to prefill (the
 	// previous session's numbers, which is what makes logging fast) and which of today's
 	// sets are records. One query per exercise is fine — a day is ten exercises.

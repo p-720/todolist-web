@@ -1,5 +1,5 @@
 import { json } from "@sveltejs/kit";
-import { deleteSet, moveSet, updateSet } from "$lib/server/workouts";
+import { deleteSet, moveSet, prSnapshot, updateSet } from "$lib/server/workouts";
 import { requireUser } from "$lib/server/auth";
 
 export async function PATCH({ params, request }) {
@@ -18,7 +18,9 @@ export async function PATCH({ params, request }) {
 		isComplete: body.isComplete,
 	});
 	if (!updated) return json({ error: "not found" }, { status: 404 });
-	return json({ ok: true, set: updated });
+	// A change of weight or reps can make or break a PR, so send back the whole
+	// recompute: the editing tab never refetches the day (that would steal focus).
+	return json({ ok: true, set: updated, ...prSnapshot(user.id, updated.exercise_id, id) });
 }
 
 export async function DELETE({ params, request }) {
