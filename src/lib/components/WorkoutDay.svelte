@@ -1323,17 +1323,25 @@
     display: flex;
     flex-direction: column;
     gap: 1px;
+    /* Stretches to the input it sits beside, so the buttons below are half the
+       input by construction. A hardcoded height here drifted the first time the
+       input's padding changed. */
+    align-self: stretch;
   }
 
   .step {
-    width: 24px;
-    height: 27px;
+    flex: 1 1 0;
+    min-height: 0;
+    width: 18px;
     padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     background: #1e1e2e;
     border: 1px solid #45475a;
-    border-radius: 5px;
+    border-radius: 4px;
     color: #a6adc8;
-    font-size: 9px;
+    font-size: 8px;
     line-height: 1;
     cursor: pointer;
   }
