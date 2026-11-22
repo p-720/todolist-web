@@ -383,13 +383,10 @@
 
   $: activeMetric = METRICS.find((m) => m.key === metric) || METRICS[0];
 
-  // The tile ladder and the bests list are cut at the same rep count; the note under each
-  // names what is left off screen rather than hiding it.
+  // Cut at the same rep count as the note under it names what is left off screen, rather
+  // than hiding it.
   $: ladderRows = (overview?.repMax.rows ?? []).slice(0, LADDER_CAP);
   $: ladderCapped = (overview?.repMax.maxReps ?? 0) > LADDER_CAP;
-  // Same cut as the ladder, so the two lists below the graph end at the same rep count.
-  $: bestRows = (overview?.prs ?? []).slice(0, LADDER_CAP);
-  $: bestCapped = (overview?.prs?.length ?? 0) > LADDER_CAP;
 
   // Three things raise sync:workouts: this tab's own write (already on screen, and
   // sync.js's predicate filters it out), another device's write, and layout's tab-return
@@ -517,28 +514,6 @@
           <p class="note">
             {kg(overview.repMax.bestE1rm)} best estimated 1RM · heaviest observed {overview.repMax.maxReps} reps
             {#if ladderCapped}· 1RM–{LADDER_CAP}RM shown{/if}
-          </p>
-        {/if}
-
-        {#if bestRows.length}
-          <p class="section-title">Weight personal bests</p>
-          <ul class="pr-list">
-            {#each bestRows as pr (pr.reps)}
-              <li class:faded={pr.superseded} title={`${pr.date}${pr.superseded ? ' — a higher rep count has already lifted this much' : ''}`}>
-                <span class="pr-reps">{pr.reps}RM</span>
-                <span class="pr-body">
-                  {kg(pr.weight)}
-                  {#if pr.heldReps !== pr.reps}
-                    <span class="pr-held">× {pr.heldReps}</span>
-                  {/if}
-                </span>
-                <span class="pr-date">{dayLabel(pr.date)}</span>
-              </li>
-            {/each}
-          </ul>
-          <p class="note">
-            Faded where a higher rep count has already lifted as much
-            {#if bestCapped}· {LADDER_CAP} rep counts shown, {overview.prs.length - LADDER_CAP} above that{/if}
           </p>
         {/if}
       {:else}
@@ -1212,31 +1187,6 @@
 
   .pr-list li > .pr-e1rm {
     margin-left: auto;
-  }
-
-  /* the exercise card's bests list: rep count, then the weight, then when */
-  .pr-list li > .pr-reps {
-    min-width: 36px;
-    color: #6c7086;
-    font-size: 11px;
-    font-weight: 600;
-  }
-
-  .pr-list li > .pr-date {
-    margin-left: auto;
-  }
-
-  /* a rep count a higher-rep set already covers is a projection of a lift, not a lift.
-     Softer than the grid's 0.45: these are rows of text, and at 0.45 the date stops
-     being readable under indoor light. */
-  .pr-list li.faded {
-    opacity: 0.6;
-  }
-
-  .pr-held {
-    color: #6c7086;
-    font-size: 11px;
-    font-weight: 400;
   }
 
   .pr-date {

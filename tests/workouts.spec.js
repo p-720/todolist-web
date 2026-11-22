@@ -573,6 +573,7 @@ function gridSubject() {
 		.all(TEST_USER);
 
 	for (const c of candidates.slice(0, 12)) {
+		// id and date are in the select because repMaxTable breaks weight ties on them.
 		const sets = db
 			.prepare(
 				"SELECT id, date, weight_kg AS weight, reps FROM workout_sets WHERE exercise_id = ? AND reps > 0 AND weight_kg > 0 ORDER BY date, id",
@@ -589,9 +590,8 @@ function gridSubject() {
 		}
 		const gap = rows.find((r) => !r.logged);
 		if (gap && rows.some((r) => r.weight !== rows[0].weight)) {
-			// What the exercise card is meant to show: the same ladder, cut further down, with
-			// the rep count of the set actually holding each row.
-			const full = repMaxTable(sets).rows.slice(0, LADDER_CAP).map((r) => ({ reps: r.reps, weight: r2(r.weight), heldReps: r.heldReps }));
+			// What the exercise card shows: the same ladder, cut further down than the grid's.
+			const full = repMaxTable(sets).rows.slice(0, LADDER_CAP).map((r) => ({ reps: r.reps, weight: r2(r.weight) }));
 			db.close();
 			return { ...c, rows, full, gap, bestE1rm: r2(Math.max(...sets.map((s) => e1rm(s.weight, s.reps)))) };
 		}
@@ -778,12 +778,7 @@ test.describe("Workout tab", () => {
 
 			const detail = await (await request.get(api(`stats?type=exercise&exerciseId=${created.id}&range=all`), { headers })).json();
 			expect(detail.stats.sets).toBe(3);
-			// Every rep count gets a best, not only the ones that strictly beat every
-			// higher-rep lift: two rep counts on file still fill 1RM…10RM.
-			expect(detail.prs.map((p) => p.reps)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-			// the 1RM is the 25 kg you lifted for 5, and the row has to say so
-			expect(detail.prs[0]).toMatchObject({ weight: 25, heldReps: 5, superseded: true });
-			expect(detail.prs[9]).toMatchObject({ weight: 20, heldReps: 10, superseded: false });
+			expect(detail.prs.length).toBe(2);
 			expect(detail.repMax.bestE1rm).toBeGreaterThan(0);
 
 			// A write carries the same all-time snapshot the day loader computes, so the
@@ -2070,10 +2065,9 @@ test.describe("Workout tab", () => {
 		await expect(page.locator(".repmax-weight")).toHaveText(subject.full.map((r) => String(r.weight)));
 	});
 
-	// The card's ladder stopped at 12, so a 19-rep or 21-rep set was never on screen, and the
-	// list under it kept two rows for an exercise with nineteen rep counts on file. Both now
-	// run to 30, and both name what they cut off rather than hiding it.
-	test("an exercise's ladder and weight-best list run past 12 reps, and to 30", async ({ page, request }) => {
+	// The card's ladder stopped at 12, so a 19-rep or 21-rep set was never on screen. It runs
+	// to 30 now, and names the rep counts it cut off rather than hiding them.
+	test("an exercise's ladder runs past 12 reps, and to 30", async ({ page, request }) => {
 		const headers = { Authorization: `Bearer ${await mintToken()}` };
 		const day = localDate(-2);
 		const created = await (await request.post(api("exercises"), { headers, data: { name: SCRATCH_EXERCISE } })).json();
@@ -2094,18 +2088,9 @@ test.describe("Workout tab", () => {
 			await expect(page.locator(".detail .repmax-cell")).toHaveCount(LADDER_CAP);
 			await expect(page.locator(".detail .repmax-reps").last()).toHaveText("30RM");
 			await expect(page.locator(".detail").getByText(/1RM–30RM shown/)).toBeVisible();
-
-			// The same 30 rep counts as a list, each row carrying the day it was set
-			const rows = page.locator(".detail .pr-list li");
-			await expect(rows).toHaveCount(LADDER_CAP);
-			// The 1RM here is 20 kg lifted for 4 reps. A row that only said "1RM 20 kg" would
-			// advertise a single you never did, which is the whole reason `heldReps` exists.
-			await expect(rows.first()).toHaveText(/^1RM 20 kg × 4 .+/);
-			await expect(rows.nth(4)).toHaveText(/^5RM 15 kg × 20 .+/);
-			await expect(rows.nth(4)).toHaveAttribute("title", new RegExp(day));
-			await expect(page.locator(".detail").getByText(/30 rep counts shown, 5 above that/)).toBeVisible();
-			await expect(page.getByText("Faded where a higher rep count has already lifted as much")).toBeVisible();
-			await page.screenshot({ path: "/tmp/exercise-bests-390.png" });
+			// a rep count the ladder did not reach would also not be on the tile grid
+			await expect(page.locator(".detail .repmax-cell:has-text('35RM')")).toHaveCount(0);
+			await page.screenshot({ path: "/tmp/exercise-ladder-390.png" });
 		} finally {
 			await dropExercise(created.id);
 			await wipeDay(day);

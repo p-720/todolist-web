@@ -1062,20 +1062,9 @@ export function getExerciseOverview(userId, exerciseId, range) {
 			prCount: events.length,
 			bestWeight: round2(table.rows.reduce((a, r) => Math.max(a, r.weight || 0), 0)),
 		},
-		// Every rep count's best, not only the rep counts that survive FitNotes' strict
-		// "strictly beats every higher-rep lift" rule. On cable work that rule leaves a
-		// two-row list for an exercise with 19 rep counts on file, which reads as "no
-		// records" rather than as the filter it is. `superseded` still marks the rows where a
-		// higher rep count has already lifted as much, so a projection is never shown as a
-		// tested lift.
-		prs: table.rows.map((r) => ({
-			reps: r.reps,
-			weight: round2(r.weight),
-			heldReps: r.heldReps,
-			date: r.date,
-			setId: r.setId,
-			superseded: r.superseded,
-		})),
+		// The exercise card dropped its bests list, so nothing here renders this any more. The
+		// payload stays as it was: the Android app reads this endpoint.
+		prs: events.slice(0, 20).map((e) => ({ ...e, weight: round2(e.weight), e1rm: round2(e.e1rm) })),
 	};
 }
 

@@ -256,11 +256,6 @@ assert.deepEqual(
 );
 assert.deepEqual(split.rows.map((r) => r.reps), [1, 2, 3, 4, 5, 6, 7, 8]); // no holes
 
-// heldReps: which lift the weight actually came from. 60 kg owns 1RM…3RM but it was
-// lifted for 3 — a weight list that says "1RM 60 kg" without the reps is advertising a
-// single the user never did.
-assert.deepEqual(split.rows.map((r) => r.heldReps), [3, 3, 3, 8, 8, 8, 8, 8]);
-
 // invalid sets never participate; ties go to earlier date then lower id
 const tieTable = repMaxTable([
 	{ id: 2, date: "2024-02-01", weight: 30, reps: 6 },

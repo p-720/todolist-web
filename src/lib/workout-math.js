@@ -94,11 +94,6 @@ export function repMaxTable(sets, opts = {}) {
 		rowsDesc.push({
 			reps,
 			weight,
-			// The rep max at r reps is usually held by a set of MORE reps (your 1RM is
-			// the weight off your top set of 13). Without the real rep count of the
-			// holding set a list of weight bests can only say "1RM 8 kg", which reads
-			// like a lift you never did.
-			heldReps: best.reps,
 			// date/setId stay the real record's even in estimated mode —
 			// the grid shows the projection against the set it came from
 			date: best.date,
