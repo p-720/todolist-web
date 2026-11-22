@@ -43,9 +43,13 @@
   let repmax = [];
   let gridCategory = null;
   let gridEstimated = false;
-  // Both ladders stop at the same rep count, or the grid and the exercise card would
-  // disagree about where the ladder ends.
-  const LADDER_CAP = 12;
+  // The card's ladder runs to 30. It used to stop at 12, which hid lifts that are in the
+  // file — 19 and 21 rep sets among them — for no reason except how many tiles fitted.
+  const LADDER_CAP = 30;
+  // The Records grid keeps a narrower cap of its own, and the two are deliberately not the
+  // same number: the grid is a matrix with one column per rep count, and 30 columns is
+  // unreadable on a phone. The card is a vertical ladder and has the room.
+  const GRID_LADDER_CAP = 12;
 
   let openExerciseId = null;
   let overview = null;
@@ -379,10 +383,13 @@
 
   $: activeMetric = METRICS.find((m) => m.key === metric) || METRICS[0];
 
-  // Twelve tiles is what the drill-down card holds without turning into a wall; the note
-  // under it names the rep counts left off the screen rather than hiding them.
+  // The tile ladder and the bests list are cut at the same rep count; the note under each
+  // names what is left off screen rather than hiding it.
   $: ladderRows = (overview?.repMax.rows ?? []).slice(0, LADDER_CAP);
   $: ladderCapped = (overview?.repMax.maxReps ?? 0) > LADDER_CAP;
+  // Same cut as the ladder, so the two lists below the graph end at the same rep count.
+  $: bestRows = (overview?.prs ?? []).slice(0, LADDER_CAP);
+  $: bestCapped = (overview?.prs?.length ?? 0) > LADDER_CAP;
 
   // Three things raise sync:workouts: this tab's own write (already on screen, and
   // sync.js's predicate filters it out), another device's write, and layout's tab-return
@@ -513,17 +520,26 @@
           </p>
         {/if}
 
-        {#if overview.prs.length}
-          <p class="section-title">Personal records</p>
+        {#if bestRows.length}
+          <p class="section-title">Weight personal bests</p>
           <ul class="pr-list">
-            {#each overview.prs as pr}
-              <li>
+            {#each bestRows as pr (pr.reps)}
+              <li class:faded={pr.superseded} title={`${pr.date}${pr.superseded ? ' — a higher rep count has already lifted this much' : ''}`}>
+                <span class="pr-reps">{pr.reps}RM</span>
+                <span class="pr-body">
+                  {kg(pr.weight)}
+                  {#if pr.heldReps !== pr.reps}
+                    <span class="pr-held">× {pr.heldReps}</span>
+                  {/if}
+                </span>
                 <span class="pr-date">{dayLabel(pr.date)}</span>
-                <span class="pr-body">{kg(pr.weight)} × {pr.reps}</span>
-                <span class="pr-e1rm">{kg(pr.e1rm)} e1RM</span>
               </li>
             {/each}
           </ul>
+          <p class="note">
+            Faded where a higher rep count has already lifted as much
+            {#if bestCapped}· {LADDER_CAP} rep counts shown, {overview.prs.length - LADDER_CAP} above that{/if}
+          </p>
         {/if}
       {:else}
         <div class="loading">Loading...</div>
@@ -700,7 +716,7 @@
       <WorkoutRepMaxGrid
         rows={repmax}
         estimated={gridEstimated}
-        cap={LADDER_CAP}
+        cap={GRID_LADDER_CAP}
         on:open={(e) => openExercise(e.detail)}
       />
     {:else}
@@ -1196,6 +1212,31 @@
 
   .pr-list li > .pr-e1rm {
     margin-left: auto;
+  }
+
+  /* the exercise card's bests list: rep count, then the weight, then when */
+  .pr-list li > .pr-reps {
+    min-width: 36px;
+    color: #6c7086;
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .pr-list li > .pr-date {
+    margin-left: auto;
+  }
+
+  /* a rep count a higher-rep set already covers is a projection of a lift, not a lift.
+     Softer than the grid's 0.45: these are rows of text, and at 0.45 the date stops
+     being readable under indoor light. */
+  .pr-list li.faded {
+    opacity: 0.6;
+  }
+
+  .pr-held {
+    color: #6c7086;
+    font-size: 11px;
+    font-weight: 400;
   }
 
   .pr-date {

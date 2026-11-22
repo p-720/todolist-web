@@ -48,6 +48,11 @@ Keep the lib-union path in `~/.local/share/pomotasker/pwlibs` and read it with
 when that symlink disappears every test fails with Firefox refusing to start, which looks
 exactly like a broken browser install and nothing like a missing path file.
 
+The file must point at `~/.local/share/pomotasker/pwlibs-root`, a **GC root**, not at the store
+path. Built with `nix-build --no-out-link` it is collectable, and once nix collected it every
+Firefox test failed on `libgtk-3.so.0: cannot open shared object file` — the same symptom, one
+layer deeper. Rebuild with `cd ~/.local/share/pomotasker && nix-build ./pwlibs.nix -o pwlibs-root`.
+
 `tests/workouts.spec.js` needs **no** password: it mints the same `pomo_token` JWT the
 login endpoint would set (`signUserToken` + the user row from `data/pomotasker.db`) and
 injects it as a cookie. `POMOTASK_TEST_PASSWORD` still wins when set, for runs against a
