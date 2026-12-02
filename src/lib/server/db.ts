@@ -745,17 +745,25 @@ export function getSessionForDate(habitId, userId, date) {
 		.all(habitId, userId, date);
 }
 
+// Mirrors MAX_SESSION_SECONDS in src/lib/stores/timer.js and ws-server.js. The
+// browser caps a run, but rofi / Android / an older bundle post straight here, and
+// one absurd duration then sits on the habit's day circle for good.
+const MAX_SESSION_SECONDS = 6 * 60 * 60;
+
 export function addSession(habitId, userId, date, durationSeconds, value, runKey = null) {
 	const db = getDb();
 	if (!getHabit(habitId, userId)) return null;
 	const now = new Date().toISOString().replace("T", " ").substring(0, 19);
+	const seconds = Number.isFinite(Number(durationSeconds))
+		? Math.max(0, Math.min(MAX_SESSION_SECONDS, Math.floor(Number(durationSeconds))))
+		: 0;
 	// a second client stopping the same run is a no-op, not a second session
 	const sql = runKey
 		? "INSERT OR IGNORE INTO sessions (habit_id, date, duration_seconds, completed_at, value, run_key) VALUES (?, ?, ?, ?, ?, ?)"
 		: "INSERT INTO sessions (habit_id, date, duration_seconds, completed_at, value) VALUES (?, ?, ?, ?, ?)";
 	const params = runKey
-		? [habitId, date, durationSeconds, now, value, runKey]
-		: [habitId, date, durationSeconds, now, value];
+		? [habitId, date, seconds, now, value, runKey]
+		: [habitId, date, seconds, now, value];
 	const result = db.prepare(sql).run(...params);
 	return result.changes ? result.lastInsertRowid : null;
 }

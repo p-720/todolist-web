@@ -262,7 +262,7 @@ test.describe("PomoTasker Habits", () => {
 		return ws;
 	}
 
-	function startPayload(habitId, startTimeMs) {
+	function startPayload(habitId, startTimeMs, elapsed = 0) {
 		return {
 			type: "timer:update",
 			data: {
@@ -270,7 +270,7 @@ test.describe("PomoTasker Habits", () => {
 				activeHabitId: habitId,
 				name: null,
 				mode: "stopwatch",
-				elapsed: 0,
+				elapsed,
 				startTime: startTimeMs,
 				elapsedBefore: 0,
 			},
@@ -331,6 +331,42 @@ test.describe("PomoTasker Habits", () => {
 		expect(sessions).toHaveLength(1);
 		expect(sessions[0].duration_seconds, "server clock, not the client's wall clock").toBeLessThan(60);
 		other.close();
+	});
+
+	test("a client claiming a huge elapsed on start cannot buy it back", async ({ page, request }) => {
+		// The server times the run. A client that re-announces one it started while
+		// its socket was down may describe it, but a claim older than the window a
+		// start can actually be lost in is stale state — and it used to be handed
+		// straight back as the session's duration, which is the 6665 bug itself.
+		const name = "Test Stop Claimed Elapsed";
+		const habitId = await makeTimerHabit(request, name);
+		await page.goto(BASE_URL);
+
+		const other = await rawClient(request);
+		other.send(JSON.stringify(startPayload(habitId, Date.now() - 6665 * 1000, 6665)));
+		await expect(page.locator(".timer-banner")).toHaveClass(/active/, { timeout: 15000 });
+		await page.waitForTimeout(2000);
+		other.send(JSON.stringify({ type: "timer:stop" }));
+
+		const sessions = await stopThenWait(page, request, habitId);
+		expect(sessions).toHaveLength(1);
+		expect(sessions[0].duration_seconds, "a client claim is bounded, not believed").toBeLessThan(60);
+		other.close();
+	});
+
+	test("the sessions API clamps an absurd duration instead of storing it", async ({ request }) => {
+		// rofi, Android and any stale bundle post here without going through the
+		// timer store's guard, so the cap cannot live only in the browser.
+		const name = "Test Session Cap";
+		const habitId = await makeTimerHabit(request, name);
+		const today = new Date().toLocaleDateString("en-CA");
+		const post = await request.post(`${BASE_URL}/api/sessions`, {
+			data: { habitId, date: today, durationSeconds: 10000000 },
+		});
+		expect(post.ok(), `post failed: ${post.status()}`).toBeTruthy();
+		const sessions = await sessionsFor(request, habitId);
+		expect(sessions).toHaveLength(1);
+		expect(sessions[0].duration_seconds).toBe(6 * 60 * 60);
 	});
 
 	test("two clients stopping the same run still record one session", async ({ page, request }) => {

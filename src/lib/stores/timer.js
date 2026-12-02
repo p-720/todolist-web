@@ -71,20 +71,24 @@ timerStore.elapsedSeconds = (state = get(timerStore)) => {
 	return Math.max(0, Math.floor((Date.now() - state.startTime) / 1000) + (state.elapsedBefore || 0));
 };
 
-// Uncapped: the save guard needs to SEE an absurd value to refuse it.
+// Uncapped: the save guard needs to SEE an absurd value to refuse it. Never
+// negative — a clock jump backwards can put the server's start in our future, and
+// a negative run used to mean "POST nothing, report success".
 function elapsedUncapped(state, serverElapsed) {
 	if (Number.isFinite(serverElapsed)) return Math.max(0, Math.floor(serverElapsed));
 	if (state.serverStartMs) {
 		const s = Math.floor((Date.now() + serverOffsetMs - state.serverStartMs) / 1000);
-		if (Number.isFinite(s)) return s;
+		if (Number.isFinite(s)) return Math.max(0, s);
 	}
-	if (!state.startTime) return state.elapsedBefore || 0;
-	return Math.floor((Date.now() - state.startTime) / 1000) + (state.elapsedBefore || 0);
+	if (!state.startTime) return Math.max(0, state.elapsedBefore || 0);
+	return Math.max(0, Math.floor((Date.now() - state.startTime) / 1000) + (state.elapsedBefore || 0));
 }
 
 timerStore.begin = ({ activeHabitId = null, name = null }) => {
 	startedHere = true;
 	reAnnounced = false;
+	// a stop whose cleanup never ran must not swallow this run too
+	stopInFlight = false;
 	timerStore.update((v) => ({
 		...v,
 		activeHabitId,
@@ -138,48 +142,56 @@ timerStore.stop = async ({ serverElapsed } = {}) => {
 		serverStartMs: null,
 	});
 	startedHere = false;
-	send({ type: "timer:update", data: get(timerStore) });
+	// its own send can throw on a backpressured socket; that must not strand
+	// stopInFlight (every later stop would answer "already-stopping") nor skip the
+	// session POST below
+	try {
+		send({ type: "timer:update", data: get(timerStore) });
+	} catch (e) {
+		console.error("timer: state broadcast dropped", e);
+	}
 
 	try {
 		if (elapsed > MAX_SESSION_SECONDS) {
 			// the timer state was stale/skewed — writing it would corrupt the
-			// habit's day, so drop the row and tell the user it was not saved
+			// habit's day, so drop it and tell the user. Deliberately no calendar
+			// event either: the point is that this duration did not happen.
 			console.error(
 				`timer: refusing to save ${elapsed}s for ${habit?.description ?? state.name} (cap ${MAX_SESSION_SECONDS}s)`,
 			);
-			if (habit || isQuick) {
-				postCalendarEvent(
-					habit ? { id: habit.id, description: habit.description } : { id: -1, description: state.name },
-					"stop",
-					Math.min(elapsed, MAX_SESSION_SECONDS),
-				);
-			}
 			return { elapsed, saved: false, reason: "too-long" };
 		}
 
+		if (elapsed <= 0 && habit) {
+			// Nothing tracked for the habit, and a client whose state was already
+			// stopped must not claim the run_key before the client that knows the
+			// duration. A quick timer still gets its calendar stop below, or its
+			// start event would hang open.
+			return { elapsed, saved: false, reason: "nothing-tracked" };
+		}
+
 		if (habit) {
-			// 0s is nothing tracked, and a client whose state was already stopped
-			// must not claim the run_key before the client that knows the duration
-			if (elapsed > 0) {
-				await fetch(`${base}/api/sessions`, {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						habitId: habit.id,
-						date: dayjs().format("YYYY-MM-DD"),
-						durationSeconds: elapsed,
-						runKey,
-					}),
-				});
-				send({ type: "sessions:update" });
-				window.dispatchEvent(new CustomEvent("sync:sessions"));
-			}
+			const res = await fetch(`${base}/api/sessions`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					habitId: habit.id,
+					date: dayjs().format("YYYY-MM-DD"),
+					durationSeconds: elapsed,
+					runKey,
+				}),
+			});
+			// fetch resolves on 4xx/5xx: without this a dead server reported a saved
+			// session, and the row the UI marked complete would not exist
+			if (!res.ok) throw new Error(`sessions POST ${res.status}`);
+			send({ type: "sessions:update" });
+			window.dispatchEvent(new CustomEvent("sync:sessions"));
 			postCalendarEvent({ id: habit.id, description: habit.description }, "stop", elapsed);
 		} else if (isQuick) {
 			postCalendarEvent({ id: -1, description: state.name }, "stop", elapsed);
 		}
 
-		return { elapsed, saved: true, reason: elapsed > 0 ? "saved" : "empty" };
+		return { elapsed, saved: true, reason: "saved" };
 	} catch (e) {
 		console.error("Failed to save session:", e);
 		return { elapsed, saved: false, reason: "error" };
@@ -190,20 +202,27 @@ timerStore.stop = async ({ serverElapsed } = {}) => {
 
 // Apply server state. Returns true if applied, "reannounce" if the server is
 // unaware of a run we started here and we should re-announce instead.
-timerStore.acceptRemote = (data, { isSync = false } = {}) => {
+// `remote: false` means this is our own outgoing message being dispatched
+// locally, whose `serverNow` is of arbitrary age.
+timerStore.acceptRemote = (data, { isSync = false, remote = true } = {}) => {
 	if (!data) return false;
-	if (typeof data.serverNow === "number") serverOffsetMs = data.serverNow - Date.now();
+	if (remote && typeof data.serverNow === "number") serverOffsetMs = data.serverNow - Date.now();
 
 	// A run started in this page must not be wiped by a server that never got the
 	// start (it was sent while the socket was still CONNECTING), nor by a stale
 	// snapshot of a different run: re-announce ours and let the server stamp it.
-	if (isSync && get(timerStore).running && startedHere && !reAnnounced) {
-		const local = get(timerStore);
+	const local = get(timerStore);
+	if (isSync && local.running && startedHere && !reAnnounced) {
 		if (runKeyOf(data) !== runKeyOf(local)) {
 			reAnnounced = true;
 			return "reannounce";
 		}
 	}
+
+	// Once the server has acknowledged our run, drop the latch: a second bout of
+	// server amnesia (a restart, the ghost TTL) should be corrected again rather
+	// than silently replacing a live run with STOPPED for the rest of its life.
+	if (local.running && runKeyOf(data) === runKeyOf(local)) reAnnounced = false;
 
 	timerStore.set({ ...data, elapsed: data.elapsed ?? 0 });
 	return true;

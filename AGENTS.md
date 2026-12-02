@@ -87,6 +87,11 @@ LIBS=$(cat ~/.local/share/pomotasker/pwlibs) LD_LIBRARY_PATH="$LIBS/lib" PLAYWRI
   node node_modules/@playwright/test/cli.js test tests/workouts.spec.js --project=firefox
 ```
 
+- **Kill the scratch server by port, not by process name** — under this nixpkgs `nodejs-slim` the
+  server's comm is `MainThread`, so `ps -C node | rg server.js` matches nothing: the old process
+  keeps holding 4310, every restart dies on `EADDRINUSE`, and the suite goes on testing whatever
+  `ws-server.js` was on disk when it first booted. A green run that proves nothing. Use
+  `ss -ltnp | rg :4310 | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | xargs -r kill`.
 - **`npm run build` kills a running vite dev server** — it runs `svelte-kit sync`, which rewrites
   `.svelte-kit/generated/*` out from under it. `curl -s -o /dev/null -w '%{http_code}' \
   http://localhost:5173/pomotask/` after any build; restart with the documented `setsid nohup` line.

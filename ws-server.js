@@ -53,6 +53,23 @@ const GHOST_TTL_MS = MAX_SESSION_SECONDS * 1000;
 // keys only ever set by us; a client echoes our stamped state back in its next
 // update, and letting that poison serverStartMs would re-open the same bug
 const SERVER_ONLY_KEYS = ["serverNow", "serverElapsed", "serverStartMs", "runKey"];
+// How far back a re-announcing client may push the run's start. Only a run started
+// in this page session can be re-announced (a reload loses the local state), and
+// such a start is lost for seconds — the socket handshake, at worst. Anything
+// larger is stale state, and trusting it is the original bug wearing a new hat: a
+// client claiming 6665 here back-dates the run and the stop books 6665s.
+const REANNOUNCE_GRACE_SECONDS = 30;
+
+// One send that cannot take the rest of the message down with it: a backpressured
+// or half-closed socket throwing here would leave the user's other clients holding
+// a running timer nobody stopped — exactly the ghost this file exists to prevent.
+function sendSafe(ws, text) {
+	try {
+		if (ws?.readyState === 1 /* OPEN */) ws.send(text);
+	} catch (e) {
+		console.log(`[ws] send dropped: ${e?.message ?? e}`);
+	}
+}
 
 function clampSeconds(s) {
 	if (!Number.isFinite(s)) return 0;
@@ -86,9 +103,12 @@ function openRun(state, d) {
 	const key = runKeyOf(d);
 	if (!key) return;
 	if (state.run?.key === key) return;
-	// a client re-announcing a run we never saw (it started while its socket was
-	// down) may claim how long it has been running; the cap bounds that claim
-	const claimed = Number.isFinite(d.elapsed) ? clampSeconds(d.elapsed) : 0;
+	// A client re-announcing a run we never saw (it started while its socket was
+	// down) claims how long it has been running. That claim is unverifiable, so it is
+	// bounded to the window a start can actually be lost in.
+	const claimed = Number.isFinite(d.elapsed)
+		? Math.min(REANNOUNCE_GRACE_SECONDS, clampSeconds(d.elapsed))
+		: 0;
 	state.run = { key, startServerMs: Date.now() - claimed * 1000 };
 }
 
@@ -118,28 +138,29 @@ function getState(user) {
 	return st;
 }
 
+// A run older than the TTL, or one we cannot time at all, is a ghost: a stop
+// nobody relayed, whose age would become the next session's duration. Decided
+// once per message rather than inside the snapshot builder, so a ghostly update
+// cannot hand the sender STOPPED and its peers `running:true` in the same round.
+function expireGhost(state) {
+	if (!state || !state.snapshot.running) return false;
+	const ageMs = state.run ? Date.now() - state.run.startServerMs : Infinity;
+	if (ageMs <= GHOST_TTL_MS) return false;
+	console.log(
+		`[ws] expired ghost timer for ${state.user.username} (age ${Number.isFinite(ageMs) ? Math.floor(ageMs / 1000) + "s" : "unknown"})`,
+	);
+	state.run = null;
+	state.timer = null;
+	state.snapshot = { ...STOPPED };
+	return true;
+}
+
 // Full running state for a client that just connected, or an echo back to the
 // sender (its own broadcast is filtered out by clientId, so the stamps never
-// reach it otherwise). A run older than the TTL, or one we cannot time at all,
-// is a ghost: a stop nobody relayed. Serving it would make its age the next
-// session's duration.
+// reach it otherwise).
 function syncSnapshot(user) {
 	const state = stateByUser.get(user.id);
-	let snap = state ? { ...state.snapshot } : { ...STOPPED };
-	if (snap.running) {
-		const ageMs = state.run ? Date.now() - state.run.startServerMs : Infinity;
-		if (ageMs > GHOST_TTL_MS) {
-			console.log(
-				`[ws] expired ghost timer for ${user.username} (age ${Number.isFinite(ageMs) ? Math.floor(ageMs / 1000) + "s" : "unknown"})`,
-			);
-			if (state) {
-				state.run = null;
-				state.timer = null;
-				state.snapshot = { ...STOPPED };
-			}
-			snap = { ...STOPPED };
-		}
-	}
+	const snap = state ? { ...state.snapshot } : { ...STOPPED };
 	return {
 		...snap,
 		serverNow: Date.now(),
@@ -153,9 +174,7 @@ function broadcastToUser(userId, message) {
 	const clients = connections.get(userId);
 	if (!clients) return;
 	const text = JSON.stringify(message);
-	for (const c of clients) {
-		if (c.readyState === 1 /* OPEN */) c.send(text);
-	}
+	for (const c of clients) sendSafe(c, text);
 }
 
 function handleMessage(ws, user, msg) {
@@ -171,8 +190,12 @@ function handleMessage(ws, user, msg) {
 	if (msg.type === "timer:update") {
 		const d = msg.data || {};
 		const fromClient = clientFields(d);
+		// Expire before anything is built: if this update landed on a ghost, the
+		// answer the user's other clients get has to be the stopped state too.
+		const ghosted = expireGhost(state);
+		const running = d.running && !ghosted;
 		let outData = { ...fromClient };
-		if (d.running) {
+		if (running) {
 			openRun(state, d);
 		} else {
 			const elapsed = closeRun(state);
@@ -180,16 +203,21 @@ function handleMessage(ws, user, msg) {
 		}
 		// a non-running update IS the stopped state: fold over STOPPED so a client
 		// that omits fields can't leave the snapshot half-running
-		state.snapshot = d.running
+		state.snapshot = running
 			? { ...state.snapshot, ...fromClient, ...liveRun(state) }
 			: { ...STOPPED, ...fromClient, ...liveRun(state) };
-		state.timer = d.running && d.activeHabitId ? { running: true, habitId: d.activeHabitId } : null;
+		state.timer = running && d.activeHabitId ? { running: true, habitId: d.activeHabitId } : null;
 		state.lastHabitId = d.activeHabitId ?? null;
-		outData = { ...outData, serverNow: Date.now(), ...liveRun(state) };
-		// its own broadcast is filtered by clientId — without this the client that
-		// just started/stopped never sees the stamps for its own run
-		ws.send(JSON.stringify({ type: "timer:sync", data: syncSnapshot(user), user: user.username }));
+		outData = ghosted
+			? { ...STOPPED, serverNow: Date.now(), runKey: null, serverStartMs: null }
+			: { ...outData, serverNow: Date.now(), ...liveRun(state) };
+		// Peers before the sender: the echo used to go out first, so a throw on the
+		// sender's socket aborted the broadcast and left every other client holding a
+		// running timer nobody had stopped.
 		broadcastToUser(user.id, { ...msg, data: outData, user: user.username });
+		// its own broadcast is filtered by clientId — without this echo the client
+		// that just started/stopped never sees the stamps for its own run
+		sendSafe(ws, JSON.stringify({ type: "timer:sync", data: syncSnapshot(user), user: user.username }));
 		return;
 	} else if (msg.type === "timer:stop") {
 		// A bare `timer:stop` (rofi / polybar / phone picker) carries no data.

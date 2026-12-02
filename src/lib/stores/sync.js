@@ -105,7 +105,7 @@ function handleMessage(msg, { remote = false } = {}) {
 	switch (msg.type) {
 		case "timer:sync":
 		case "timer:update":
-			applyTimerState(msg.data, msg.type === "timer:sync");
+			applyTimerState(msg.data, { isSync: msg.type === "timer:sync", remote });
 			break;
 		case "timer:stop":
 			// every client relays a network stop (rofi / polybar / phone picker do
@@ -140,8 +140,8 @@ function handleMessage(msg, { remote = false } = {}) {
 	}
 }
 
-function applyTimerState(data, isSync) {
-	if (timerStore.acceptRemote(data, { isSync }) === "reannounce") announceLocalRun();
+function applyTimerState(data, { isSync = false, remote = true } = {}) {
+	if (timerStore.acceptRemote(data, { isSync, remote }) === "reannounce") announceLocalRun();
 }
 
 // Tell the server about a run we started while our socket was down. Directly on
