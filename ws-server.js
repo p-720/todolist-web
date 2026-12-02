@@ -39,7 +39,65 @@ const STOPPED = {
 	running: false,
 	startTime: null,
 	elapsedBefore: 0,
+	serverStartMs: null,
+	runKey: null,
 };
+
+// The timer run is timed by THIS clock. Clients used to time it with
+// `Date.now() - startTime` where startTime was a wall clock written by whoever
+// started (desktop / phone / rofi) and read by whoever stopped — clock skew,
+// suspend, or a stale start leaked straight into the session duration (a 5 min
+// run landing as 6665s). Hand-mirrored caps with src/lib/stores/timer.js.
+const MAX_SESSION_SECONDS = 6 * 60 * 60;
+const GHOST_TTL_MS = MAX_SESSION_SECONDS * 1000;
+// keys only ever set by us; a client echoes our stamped state back in its next
+// update, and letting that poison serverStartMs would re-open the same bug
+const SERVER_ONLY_KEYS = ["serverNow", "serverElapsed", "serverStartMs", "runKey"];
+
+function clampSeconds(s) {
+	if (!Number.isFinite(s)) return 0;
+	return Math.max(0, Math.min(MAX_SESSION_SECONDS, Math.floor(s)));
+}
+
+// Same identity formula as runKeyOf() in src/lib/stores/timer.js — both must
+// derive it from state every client shares, so N clients stopping one run
+// collide on one sessions.run_key instead of writing N sessions.
+function runKeyOf(d) {
+	if (!d?.running) return null;
+	const who = d.activeHabitId ?? d.name ?? "none";
+	return `${who}:${d.startTime ?? "none"}:${d.elapsedBefore ?? 0}`;
+}
+
+function clientFields(d) {
+	const out = {};
+	for (const [k, v] of Object.entries(d || {})) {
+		if (!SERVER_ONLY_KEYS.includes(k)) out[k] = v;
+	}
+	return out;
+}
+
+function liveRun(state) {
+	return state.run
+		? { runKey: state.run.key, serverStartMs: state.run.startServerMs }
+		: { runKey: null, serverStartMs: null };
+}
+
+function openRun(state, d) {
+	const key = runKeyOf(d);
+	if (!key) return;
+	if (state.run?.key === key) return;
+	// a client re-announcing a run we never saw (it started while its socket was
+	// down) may claim how long it has been running; the cap bounds that claim
+	const claimed = Number.isFinite(d.elapsed) ? clampSeconds(d.elapsed) : 0;
+	state.run = { key, startServerMs: Date.now() - claimed * 1000 };
+}
+
+function closeRun(state) {
+	const run = state.run;
+	state.run = null;
+	return run ? clampSeconds((Date.now() - run.startServerMs) / 1000) : null;
+}
+
 const stateByUser = new Map(); // userId -> { user, timer, lastHabitId, lastSessionId, snapshot }
 // userId -> Set<WebSocket>
 const connections = new Map();
@@ -47,11 +105,49 @@ const connections = new Map();
 function getState(user) {
 	let st = stateByUser.get(user.id);
 	if (!st) {
-		st = { user, timer: null, lastHabitId: null, lastSessionId: null, snapshot: { ...STOPPED } };
+		st = {
+			user,
+			timer: null,
+			lastHabitId: null,
+			lastSessionId: null,
+			run: null,
+			snapshot: { ...STOPPED },
+		};
 		stateByUser.set(user.id, st);
 	}
 	return st;
 }
+
+// Full running state for a client that just connected, or an echo back to the
+// sender (its own broadcast is filtered out by clientId, so the stamps never
+// reach it otherwise). A run older than the TTL, or one we cannot time at all,
+// is a ghost: a stop nobody relayed. Serving it would make its age the next
+// session's duration.
+function syncSnapshot(user) {
+	const state = stateByUser.get(user.id);
+	let snap = state ? { ...state.snapshot } : { ...STOPPED };
+	if (snap.running) {
+		const ageMs = state.run ? Date.now() - state.run.startServerMs : Infinity;
+		if (ageMs > GHOST_TTL_MS) {
+			console.log(
+				`[ws] expired ghost timer for ${user.username} (age ${Number.isFinite(ageMs) ? Math.floor(ageMs / 1000) + "s" : "unknown"})`,
+			);
+			if (state) {
+				state.run = null;
+				state.timer = null;
+				state.snapshot = { ...STOPPED };
+			}
+			snap = { ...STOPPED };
+		}
+	}
+	return {
+		...snap,
+		serverNow: Date.now(),
+		serverElapsed:
+			state?.run && snap.running ? clampSeconds((Date.now() - state.run.startServerMs) / 1000) : undefined,
+	};
+}
+
 
 function broadcastToUser(userId, message) {
 	const clients = connections.get(userId);
@@ -74,16 +170,44 @@ function handleMessage(ws, user, msg) {
 	// state on connect, so a running timer survives reloads.
 	if (msg.type === "timer:update") {
 		const d = msg.data || {};
-		state.snapshot = { ...state.snapshot, ...d };
+		const fromClient = clientFields(d);
+		let outData = { ...fromClient };
+		if (d.running) {
+			openRun(state, d);
+		} else {
+			const elapsed = closeRun(state);
+			if (elapsed != null) outData.serverElapsed = elapsed;
+		}
+		// a non-running update IS the stopped state: fold over STOPPED so a client
+		// that omits fields can't leave the snapshot half-running
+		state.snapshot = d.running
+			? { ...state.snapshot, ...fromClient, ...liveRun(state) }
+			: { ...STOPPED, ...fromClient, ...liveRun(state) };
 		state.timer = d.running && d.activeHabitId ? { running: true, habitId: d.activeHabitId } : null;
 		state.lastHabitId = d.activeHabitId ?? null;
+		outData = { ...outData, serverNow: Date.now(), ...liveRun(state) };
+		// its own broadcast is filtered by clientId — without this the client that
+		// just started/stopped never sees the stamps for its own run
+		ws.send(JSON.stringify({ type: "timer:sync", data: syncSnapshot(user), user: user.username }));
+		broadcastToUser(user.id, { ...msg, data: outData, user: user.username });
+		return;
 	} else if (msg.type === "timer:stop") {
 		// A bare `timer:stop` (rofi / polybar / phone picker) carries no data.
 		// Normalize to a full stopped state: otherwise the snapshot stays
-		// "running" forever when no web client is connected to echo the stop,
-		// and every new client is synced a stale running timer.
-		state.snapshot = { ...STOPPED, ...(msg.data || {}) };
+		// "running" forever when no web client is connected to echo the stop, and
+		// every new client is synced a stale running timer.
+		const elapsed = closeRun(state);
+		state.snapshot = { ...STOPPED, ...clientFields(msg.data), ...liveRun(state) };
 		state.timer = null;
+		msg = {
+			...msg,
+			data: {
+				...(msg.data || {}),
+				...(elapsed != null ? { serverElapsed: elapsed } : {}),
+				...liveRun(state),
+				serverNow: Date.now(),
+			},
+		};
 	}
 
 	// Raw router: broadcast to the user's other clients (same shape the
@@ -142,11 +266,10 @@ export function initWebSocket(
 
 		// Sync the new client with this user's current timer (the frontend
 		// restores its store from timer:sync).
-		const state = stateByUser.get(user.id);
 		ws.send(
 			JSON.stringify({
 				type: "timer:sync",
-				data: state ? { ...state.snapshot } : { ...STOPPED },
+				data: syncSnapshot(user),
 				user: user.username,
 			}),
 		);

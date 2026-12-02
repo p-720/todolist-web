@@ -105,10 +105,13 @@ function handleMessage(msg, { remote = false } = {}) {
 	switch (msg.type) {
 		case "timer:sync":
 		case "timer:update":
-			timerStore.set(msg.data);
+			applyTimerState(msg.data, msg.type === "timer:sync");
 			break;
 		case "timer:stop":
-			timerStore.stop();
+			// every client relays a network stop (rofi / polybar / phone picker do
+			// not post sessions), but the elapsed comes from the server's stamp and
+			// sessions.run_key makes the write idempotent across clients
+			timerStore.stop({ serverElapsed: msg?.data?.serverElapsed });
 			break;
 		case "habits:update":
 			window.dispatchEvent(new CustomEvent("sync:habits"));
@@ -135,6 +138,19 @@ function handleMessage(msg, { remote = false } = {}) {
 			window.dispatchEvent(new CustomEvent("sync:quote"));
 			break;
 	}
+}
+
+function applyTimerState(data, isSync) {
+	if (timerStore.acceptRemote(data, { isSync }) === "reannounce") announceLocalRun();
+}
+
+// Tell the server about a run we started while our socket was down. Directly on
+// the wire: send() would dispatch through handleMessage and re-apply the very
+// state we are refusing to accept.
+function announceLocalRun() {
+	if (ws?.readyState !== WebSocket.OPEN) return;
+	const data = { ...get(timerStore), elapsed: timerStore.claimedElapsed() };
+	ws.send(JSON.stringify({ type: "timer:update", data, clientId: CLIENT_ID }));
 }
 
 export function send(msg) {
