@@ -304,6 +304,7 @@ def running_label(state, habits):
     elapsed = state.get("elapsedBefore") or 0
     if state.get("startTime"):
         elapsed += max(0, int(time.time()) - state["startTime"] // 1000)
+    elapsed = max(0, elapsed)
     return f"{STOP_PREFIX}stop timer — {label} ({elapsed // 60}m {elapsed % 60}s)"
 
 

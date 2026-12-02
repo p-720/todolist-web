@@ -159,19 +159,28 @@
   }
 
   function getElapsed() {
-    if (!activeTimer?.startTime) return activeTimer?.elapsedBefore || 0;
-    return Math.floor((Date.now() - activeTimer.startTime) / 1000) + activeTimer.elapsedBefore;
+    return timerStore.elapsedSeconds(activeTimer);
   }
 
   async function stopTimer() {
     if (!activeTimer) return;
     const habit = activeTimer.activeHabitId != null ? habits.find(h => h.id === activeTimer.activeHabitId) : null;
     const quickName = activeTimer.activeHabitId == null ? activeTimer.name : null;
-    const elapsed = await timerStore.stop();
+    const res = await timerStore.stop();
+    if (!res.saved) {
+      if (res.reason === 'too-long') {
+        showNotif('PomoTasker', {
+          body: `Timer reset without saving — it claimed ${Math.floor(res.elapsed / 60)}m, which can't be right`,
+          icon: `${base}/icons/icon-192.png`,
+          tag: 'timer-stop',
+        });
+      }
+      return;
+    }
     if (habit) {
-      showStopNotif(habit, elapsed);
+      showStopNotif(habit, res.elapsed);
     } else if (quickName) {
-      showStopNotif({ description: quickName }, elapsed);
+      showStopNotif({ description: quickName }, res.elapsed);
     }
   }
 

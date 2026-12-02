@@ -214,4 +214,150 @@ test.describe("PomoTasker Habits", () => {
 		other.send(JSON.stringify({ type: "timer:stop" }));
 		other.close();
 	});
+
+	// --- timer stop must never write a bogus duration -------------------------
+	// The bug these guard: elapsed used to be `Date.now() - startTime`, where
+	// startTime is a wall clock written by whichever client started (phone / rofi
+	// / another tab) — a stale or skewed one turned a 5 minute run into a 6665s
+	// session on the habit's day circle. The server now times the run.
+
+	async function makeTimerHabit(request, name) {
+		const res = await request.post(`${BASE_URL}/api/habits`, {
+			data: { description: name, habitType: "timer" },
+		});
+		expect(res.ok(), `add habit failed: ${res.status()}`).toBeTruthy();
+		return (await res.json()).id;
+	}
+
+	async function sessionsFor(request, habitId) {
+		const res = await request.get(
+			`${BASE_URL}/api/sessions?habitId=${habitId}&startDate=2000-01-01&endDate=2100-01-01`,
+		);
+		expect(res.ok(), `sessions fetch failed: ${res.status()}`).toBeTruthy();
+		return res.json();
+	}
+
+	async function stopThenWait(page, request, habitId) {
+		await expect
+			.poll(async () => (await sessionsFor(request, habitId)).length, { timeout: 15000 })
+			.toBeGreaterThan(0);
+		// let any duplicate post land before counting
+		await page.waitForTimeout(1500);
+		return sessionsFor(request, habitId);
+	}
+
+	async function rawClient(request) {
+		const login = await request.post(`${BASE_URL}/api/auth`, {
+			data: { action: "login", username: "p720", password: process.env.POMOTASK_TEST_PASSWORD },
+		});
+		const jwt = login.headers()["set-cookie"]?.match(/^pomo_token=([^;]*)/)?.[1];
+		expect(jwt, "no pomo_token cookie").toBeTruthy();
+		const { WebSocket: NodeWS } = await import("ws");
+		const proto = new URL(BASE_URL).protocol === "https:" ? "wss:" : "ws:";
+		const ws = new NodeWS(`${proto}//${new URL(BASE_URL).host}/pomotask/ws?token=${jwt}`);
+		await new Promise((res, rej) => {
+			ws.on("open", res);
+			ws.on("error", rej);
+		});
+		return ws;
+	}
+
+	function startPayload(habitId, startTimeMs) {
+		return {
+			type: "timer:update",
+			data: {
+				running: true,
+				activeHabitId: habitId,
+				name: null,
+				mode: "stopwatch",
+				elapsed: 0,
+				startTime: startTimeMs,
+				elapsedBefore: 0,
+			},
+		};
+	}
+
+	test("stopping a timer records one session of the run's real length", async ({ page, request }) => {
+		const name = "Test Stop Sane";
+		const habitId = await makeTimerHabit(request, name);
+		await page.goto(BASE_URL);
+
+		const play = page.locator(".habit-row", { hasText: name }).locator("button[aria-label='Start/stop timer']");
+		await expect(play).toBeVisible();
+		await play.click();
+		await page.waitForTimeout(2000);
+		await play.click();
+
+		const sessions = await stopThenWait(page, request, habitId);
+		expect(sessions).toHaveLength(1);
+		const secs = sessions[0].duration_seconds;
+		expect(secs, `duration should be a couple of seconds, got ${secs}`).toBeGreaterThanOrEqual(1);
+		expect(secs, `duration blew past the run: ${secs}s`).toBeLessThan(60);
+	});
+
+	test("a stop relayed by another client (rofi/phone) records one sane session", async ({
+		page,
+		request,
+	}) => {
+		const name = "Test Stop Relay";
+		const habitId = await makeTimerHabit(request, name);
+		await page.goto(BASE_URL);
+
+		const other = await rawClient(request);
+		other.send(JSON.stringify(startPayload(habitId, Date.now())));
+		await expect(page.locator(".timer-banner")).toHaveClass(/active/, { timeout: 15000 });
+		await page.waitForTimeout(2000);
+		other.send(JSON.stringify({ type: "timer:stop" }));
+
+		const sessions = await stopThenWait(page, request, habitId);
+		expect(sessions).toHaveLength(1);
+		expect(sessions[0].duration_seconds).toBeLessThan(60);
+		other.close();
+	});
+
+	test("a stale startTime cannot inflate the recorded duration", async ({ page, request }) => {
+		// Three days ago, as a client whose timer state went stale would claim it.
+		const name = "Test Stop Stale Start";
+		const habitId = await makeTimerHabit(request, name);
+		await page.goto(BASE_URL);
+
+		const other = await rawClient(request);
+		other.send(JSON.stringify(startPayload(habitId, Date.now() - 3 * 86400 * 1000)));
+		await expect(page.locator(".timer-banner")).toHaveClass(/active/, { timeout: 15000 });
+		await page.waitForTimeout(2000);
+		other.send(JSON.stringify({ type: "timer:stop" }));
+
+		const sessions = await stopThenWait(page, request, habitId);
+		expect(sessions).toHaveLength(1);
+		expect(sessions[0].duration_seconds, "server clock, not the client's wall clock").toBeLessThan(60);
+		other.close();
+	});
+
+	test("two clients stopping the same run still record one session", async ({ page, request }) => {
+		// Each connected web client relays a rofi/phone stop; sessions.run_key is
+		// what keeps that from becoming one session per client.
+		const name = "Test Stop Two Clients";
+		const habitId = await makeTimerHabit(request, name);
+		await page.goto(BASE_URL);
+
+		// Same browser *context*: browser.newPage() would make a new one, and that
+		// page would land on /login instead of becoming a second live client.
+		const second = await page.context().newPage();
+		await second.goto(BASE_URL);
+		await expect(second.locator(".timer-banner")).toBeVisible();
+		await page.waitForTimeout(1500); // both sockets are connected
+
+		const other = await rawClient(request);
+		other.send(JSON.stringify(startPayload(habitId, Date.now())));
+		await expect(page.locator(".timer-banner")).toHaveClass(/active/, { timeout: 15000 });
+		// proves the second page is a live client that will also relay this stop
+		await expect(second.locator(".timer-banner")).toHaveClass(/active/, { timeout: 15000 });
+		await second.waitForTimeout(2000);
+		other.send(JSON.stringify({ type: "timer:stop" }));
+
+		const sessions = await stopThenWait(page, request, habitId);
+		expect(sessions, `${sessions.length} sessions for one run`).toHaveLength(1);
+		await second.close();
+		other.close();
+	});
 });

@@ -67,12 +67,17 @@ export const POST = (async ({ url, request }) => {
 		return json({ success: true });
 	}
 
+	// identifies the timer run that produced this row, so the same stop relayed by
+	// several clients can't write several sessions; manual/value rows have none
+	const runKey = typeof body.runKey === "string" && body.runKey.length <= 200 ? body.runKey : null;
+
 	const id = addSession(
 		body.habitId,
 		user.id,
 		body.date,
 		body.durationSeconds,
 		body.value ?? null,
+		runKey,
 	);
 	return json({ id });
 }) satisfies RequestHandler;

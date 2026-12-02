@@ -32,6 +32,7 @@ export function getDb() {
 		migrateAuth(db);
 		migrateCalendarAuth(db);
 		migrateWorkouts(db);
+		migrateSessionRunKey(db);
 	}
 	return db;
 }
@@ -90,10 +91,13 @@ function initSchema(db) {
       duration_seconds INTEGER NOT NULL DEFAULT 0,
       completed_at TEXT NOT NULL,
       value REAL,
+      run_key TEXT,
       FOREIGN KEY (habit_id) REFERENCES habits(id) ON DELETE CASCADE
     );
 
     CREATE INDEX IF NOT EXISTS idx_sessions_habit_date ON sessions(habit_id, date);
+    -- no run_key index here: a DB that predates the column fails this CREATE,
+    -- and initSchema runs before migrateSessionRunKey adds it
 
     CREATE TABLE IF NOT EXISTS notes (
       user_id INTEGER NOT NULL,
@@ -411,6 +415,16 @@ function migrateGoalType(db) {
 			db.exec(`ALTER TABLE goals ADD COLUMN ${col} INTEGER`);
 		}
 	}
+}
+
+function migrateSessionRunKey(db) {
+	// Prod DBs predate the column; CREATE INDEX alone would fail on them.
+	if (!db.prepare("PRAGMA table_info(sessions)").all().some((c) => c.name === "run_key")) {
+		db.exec("ALTER TABLE sessions ADD COLUMN run_key TEXT");
+	}
+	db.exec(
+		"CREATE UNIQUE INDEX IF NOT EXISTS uidx_sessions_run_key ON sessions(habit_id, run_key) WHERE run_key IS NOT NULL",
+	);
 }
 
 function migrateArchive(db) {
@@ -731,16 +745,19 @@ export function getSessionForDate(habitId, userId, date) {
 		.all(habitId, userId, date);
 }
 
-export function addSession(habitId, userId, date, durationSeconds, value) {
+export function addSession(habitId, userId, date, durationSeconds, value, runKey = null) {
 	const db = getDb();
 	if (!getHabit(habitId, userId)) return null;
 	const now = new Date().toISOString().replace("T", " ").substring(0, 19);
-	const result = db
-		.prepare(
-			"INSERT INTO sessions (habit_id, date, duration_seconds, completed_at, value) VALUES (?, ?, ?, ?, ?)",
-		)
-		.run(habitId, date, durationSeconds, now, value);
-	return result.lastInsertRowid;
+	// a second client stopping the same run is a no-op, not a second session
+	const sql = runKey
+		? "INSERT OR IGNORE INTO sessions (habit_id, date, duration_seconds, completed_at, value, run_key) VALUES (?, ?, ?, ?, ?, ?)"
+		: "INSERT INTO sessions (habit_id, date, duration_seconds, completed_at, value) VALUES (?, ?, ?, ?, ?)";
+	const params = runKey
+		? [habitId, date, durationSeconds, now, value, runKey]
+		: [habitId, date, durationSeconds, now, value];
+	const result = db.prepare(sql).run(...params);
+	return result.changes ? result.lastInsertRowid : null;
 }
 
 export function deleteSession(id, userId) {

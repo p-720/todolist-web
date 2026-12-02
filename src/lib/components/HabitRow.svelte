@@ -154,59 +154,30 @@
   }
 
   function startTimer(habit) {
-    timerStore.update(v => ({
-      ...v,
-      activeHabitId: habit.id,
-      elapsed: 0,
-      running: true,
-      startTime: Date.now(),
-      elapsedBefore: 0,
-    }));
+    timerStore.begin({ activeHabitId: habit.id });
     // Timer habits: provisional end = their target duration. Others: 1-min
     // provisional (undefined) that the per-minute ticker extends, like quick tasks.
     postCalendarEvent({ id: habit.id, description: habit.description }, 'start', habit.habit_type === 'timer' ? habit.timer_duration_seconds : undefined);
     send({ type: 'timer:update', data: get(timerStore) });
   }
 
-  async function stopTimer(habit) {
-    const elapsed = getElapsed();
+  async function stopTimer() {
+    // the store owns the elapsed math, the session POST and the reset — doing it
+    // here too used to mean a second tap posted a second session
+    const res = await timerStore.stop();
+    if (!res.saved || res.elapsed <= 0) return;
+
+    const label = formatDuration(res.elapsed);
     const date = dayjs().format('YYYY-MM-DD');
-    postCalendarEvent({ id: habit.id, description: habit.description }, 'stop', elapsed);
-
-    await fetch(`${base}/api/sessions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        habitId: habit.id,
-        date,
-        durationSeconds: elapsed,
-      }),
-    });
-    send({ type: 'sessions:update' });
-
-    timerStore.update(v => ({
-      ...v,
-      activeHabitId: null,
-      running: false,
-      startTime: null,
-      elapsedBefore: 0,
-      elapsed: 0,
-    }));
-    send({ type: 'timer:update', data: get(timerStore) });
-
-    const label = elapsed > 0 ? formatDuration(elapsed) : '';
     // Timer habits: their circle IS the session, mark it complete. Other types:
     // duration-only by design — the circle (check/value) stays as-is.
     if (habit.habit_type === 'timer') {
-      circles = circles.map(c => c.date === date ? { ...c, state: elapsed > 0 ? 'complete' : 'empty', label } : c);
+      circles = circles.map(c => c.date === date ? { ...c, state: 'complete', label } : c);
     }
   }
 
   function getElapsed() {
-    if (!activeTimer?.startTime) return 0;
-    const now = Date.now();
-    const elapsed = Math.floor((now - activeTimer.startTime) / 1000) + activeTimer.elapsedBefore;
-    return elapsed;
+    return timerStore.elapsedSeconds(activeTimer);
   }
 
   async function openTimeEditor(circle) {
@@ -262,7 +233,7 @@
 
   async function toggleTimerFromHeader() {
     if (activeTimer && activeTimer.activeHabitId === habit.id && activeTimer.running) {
-      await stopTimer(habit);
+      await stopTimer();
     } else if (otherTimerRunning) {
       return;
     } else {

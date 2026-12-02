@@ -105,9 +105,11 @@ def format_timer(state):
     prefix = f"{title} " if title else ""
 
     if start_time:
-        elapsed = int((time.time() * 1000 - start_time) / 1000) + elapsed_before
+        # startTime is a wall clock written by whatever client started (phone /
+        # rofi / browser) — skewed or stale ones used to print absurd durations
+        elapsed = max(0, int((time.time() * 1000 - start_time) / 1000)) + elapsed_before
     else:
-        elapsed = elapsed_before
+        elapsed = max(0, elapsed_before)
 
     if mode == "timed":
         remaining = max(0, POMODORO_DURATION - elapsed)

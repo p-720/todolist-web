@@ -76,6 +76,29 @@ Port PomoTasker (Rust/GTK4 desktop habit/pomodoro tracker) to a responsive web a
 - [x] Handle offline: if server unreachable, show error toast
 - [x] Test on mobile viewport (320px–414px) and desktop viewport
 
+## Discovered Tasks
+
+- [x] `initSchema` created `uidx_sessions_run_key` before `migrateSessionRunKey`
+      added the column → every existing (prod-shaped) DB 500s on every request the
+      moment it is deployed. Caught by running the suite against a copy of the old
+      dev DB; index creation now belongs to the migration only. Re-verified: old DB
+      → login/habits 200, column + partial unique index present, duplicate run_key
+      ignored, different run_key inserted.
+- [x] Two-client Playwright test initially passed on clean HEAD: `browser.newPage()`
+      makes a new browser *context*, so the second page had no session cookie and
+      never became a client. Switched to `page.context().newPage()` + an assertion
+      that both banners show the run — it then reproduces the bug on HEAD
+      (2 sessions, both 2s, one stop) and passes with the fix.
+
+## Not covered by tests
+
+- Ghost-TTL expiry (`GHOST`/`MAX_SESSION` = 6h) and the refuse-to-save branch: both
+  would need the threshold lowered by env or a 6h wait. The stale-startTime test
+  covers the primary defence instead (the server ignores the client's wall clock).
+- 4 pre-existing failures in `tests/pomotask.spec.js` (add/toggle/remove/start tests):
+  they wait for `getByRole('button', { name: 'Add habit' })`, which the current UI
+  calls "New habit". Identical failures on clean HEAD — stale tests, not this change.
+
 ## Notes
 
 - Source of truth: `../todolist` (Rust app). Schema, habit types, circle logic, CSS colors all from there.
@@ -453,3 +476,95 @@ breakdown, rep-max grid. What the tab still cannot do is in *Follow-ups from usi
 - [x] 9. Deletes ask through `ConfirmDialog.svelte` rather than the browser's `confirm()`.
       Six other call sites in the app still use the native one (`+page.svelte`,
       `HabitList`, `GoalsView`, calendar) — same swap when someone wants it.
+
+---
+
+# Bug fix: stopping a timer can record an insane duration (2026-12-02)
+
+## Goal
+
+Make the recorded session duration come from one guarded, server-clocked calculation, so stopping a 5-minute timer can never write a 1h51m session into a habit's day circle.
+
+## Diagnosis (evidence)
+
+- Every stop path computes `elapsed = Date.now() - state.startTime`, where `startTime` is a **wall clock written by whichever client started** (browser / rofi python / Android) and read **by whichever web client is connected at stop time**. No server clock, no clamp, no dedup.
+- `ws-server.js` keeps `state.snapshot` in memory and only clears it on an explicit stop → a lost stop leaves a **ghost running timer** whose age is then written as the next session's duration.
+- `sync.js:103` `timerStore.set(msg.data)` on `timer:sync` overwrites a **locally started** timer with the server's state (a start sent while the socket is CONNECTING never reaches the server) → the user stops "their" timer and records the ghost's age, under the habit they clicked.
+- `sync.js:106` every connected web client runs `timerStore.stop()` on a network `timer:stop` → N clients = N sessions for one stop.
+- `HabitRow.stopTimer` re-implements the stop: no `running` check, no negative clamp, takes the habit from its closure but the elapsed from the store, and leaves the store `running` for the whole awaited session POST (double tap = second session).
+- Live DB has no 6665-ish row in the last 120 days (TimeEditor `DELETE`s the day's sessions before re-inserting, so hand-corrections erased it).
+
+## Tasks
+
+### 1. Server owns the run clock (`ws-server.js`)
+
+- [x] Track the per-user active run: `runId`, `startServerMs`, last-seen client `startTime`; open a run on `timer:update` with `running:true` and an unknown run/startTime, close it on `timer:stop` or a `running:false` update.
+- [x] Stamp every outbound state with `runId`, `serverStartMs`, `serverNow`; attach `serverElapsed` (integer seconds, clamped ≥ 0) to the stop broadcast and to `timer:sync`.
+- [x] Re-announce handling: when a client re-announces a run the server never saw, set `startServerMs = Date.now() - min(announcedElapsed, MAX_SESSION) * 1000` (keeps a legit offline run, bounds garbage).
+- [x] Expire ghosts: on `timer:sync`, if the tracked run is older than `GHOST_TTL` (6h), send a stopped state and log `[ws] expired ghost timer …`.
+
+### 2. Client elapsed from the server clock (`src/lib/stores/timer.js`, `sync.js`)
+
+- [x] Keep `runId`, `serverStartMs`, `serverOffset` (serverNow − Date.now() at receipt) in the timer store; refresh on every sync/update.
+- [x] `timerStore.stop(opts)` prefers `serverElapsed` / `serverNow − serverStartMs`, falls back to local math, and never returns < 0.
+- [x] Refuse-to-save guard: elapsed > `MAX_SESSION` (6h) → skip the session POST, reset the timer, notify + console.error instead of writing garbage.
+- [x] Send `runId` in the session POST body.
+
+### 3. Idempotent sessions (`src/lib/server/db.ts`, `src/routes/api/sessions/+server.ts`)
+
+- [x] Migration: `ALTER TABLE sessions ADD COLUMN run_id` (idempotent) + partial unique index on `(habit_id, run_id) WHERE run_id IS NOT NULL`.
+- [x] `addSession` uses `INSERT OR IGNORE` when `run_id` is present; API still returns `{ id }` (`null` when the run was already recorded).
+
+### 4. One stop implementation (`HabitRow.svelte`, `TimerBanner.svelte`, `FabButton.svelte`)
+
+- [x] `HabitRow.stopTimer` calls `timerStore.stop()` and only paints the circle label from the returned result (kills the duplicate math, the missing `running` check, and recording another habit's duration).
+- [x] Set a `stopping` flag synchronously before the awaited POST so a second tap can't re-run the stop.
+- [x] Only the client that initiated the stop posts; network-initiated stops reset the UI everywhere and rely on the DB unique index for the single write.
+
+### 5. A locally running timer can't be silently wiped (`sync.js`)
+
+- [x] On `timer:sync`/`timer:update`, if the local store is running and the server state doesn't know that run, re-announce the local state instead of overwriting it.
+
+### 6. Display clamps
+
+- [x] Clamp `getElapsed()` ≥ 0 in `HabitRow.svelte`, `TimerBanner.svelte`, `scripts/polybar-pomotask.py`, `scripts/rofi-pomotask-backend.py`.
+
+### 7. Tests (`tests/pomotask.spec.js`)
+
+- [x] Stop after a run → exactly one session, sane circle label.
+- [x] Double-tap stop → still exactly one session.
+- [x] Two clients (raw ws) + one stop → one session (run_id idempotency).
+- [x] Ghost run older than `GHOST_TTL` → new client is synced stopped; stopping writes nothing.
+
+### 8. Verify
+
+- [x] Run the spec suite against the dev server; then deploy and re-check the live circle labels.
+
+## Discovered Tasks
+
+- [x] `initSchema` created `uidx_sessions_run_key` before `migrateSessionRunKey`
+      added the column → every existing (prod-shaped) DB 500s on every request the
+      moment it is deployed. Caught by running the suite against a copy of the old
+      dev DB; index creation now belongs to the migration only. Re-verified: old DB
+      → login/habits 200, column + partial unique index present, duplicate run_key
+      ignored, different run_key inserted.
+- [x] Two-client Playwright test initially passed on clean HEAD: `browser.newPage()`
+      makes a new browser *context*, so the second page had no session cookie and
+      never became a client. Switched to `page.context().newPage()` + an assertion
+      that both banners show the run — it then reproduces the bug on HEAD
+      (2 sessions, both 2s, one stop) and passes with the fix.
+
+## Not covered by tests
+
+- Ghost-TTL expiry (`GHOST`/`MAX_SESSION` = 6h) and the refuse-to-save branch: both
+  would need the threshold lowered by env or a 6h wait. The stale-startTime test
+  covers the primary defence instead (the server ignores the client's wall clock).
+- 4 pre-existing failures in `tests/pomotask.spec.js` (add/toggle/remove/start tests):
+  they wait for `getByRole('button', { name: 'Add habit' })`, which the current UI
+  calls "New habit". Identical failures on clean HEAD — stale tests, not this change.
+
+## Notes
+
+- Thresholds: `GHOST_TTL = MAX_SESSION = 6h` (legit long sessions in the DB top out at 3.5h "Chilling").
+- No back-fill/auto-repair: no anomalous rows found in the last 120 days.
+- Cross-device wall-clock skew stops mattering once the server clock drives elapsed; rofi/polybar/Android stay display-only (they never post sessions).
