@@ -51,7 +51,7 @@ test.describe("PomoTasker Habits", () => {
 	});
 
 	test("add a timer habit", async ({ page }) => {
-		await page.getByRole("button", { name: "Add habit" }).click();
+		await page.getByRole("button", { name: "New habit" }).click();
 		await page.waitForTimeout(300);
 
 		const nameInput = page.getByRole("textbox", { name: "Name" });
@@ -71,7 +71,7 @@ test.describe("PomoTasker Habits", () => {
 	test("add and toggle a yes/no habit", async ({ page }) => {
 		// Unique per run: earlier failed runs may have left same-named habits behind
 		const ynoName = `Test Yes/No ${Date.now()}`;
-		await page.getByRole("button", { name: "Add habit" }).click();
+		await page.getByRole("button", { name: "New habit" }).click();
 		await page.waitForTimeout(300);
 
 		const nameInput = page.getByRole("textbox", { name: "Name" });
@@ -101,7 +101,7 @@ test.describe("PomoTasker Habits", () => {
 	});
 
 	test("start timer on a timer habit", async ({ page }) => {
-		await page.getByRole("button", { name: "Add habit" }).click();
+		await page.getByRole("button", { name: "New habit" }).click();
 		await page.waitForTimeout(300);
 
 		const nameInput = page.getByRole("textbox", { name: "Name" });
@@ -133,7 +133,7 @@ test.describe("PomoTasker Habits", () => {
 	});
 
 	test("remove a habit", async ({ page }) => {
-		await page.getByRole("button", { name: "Add habit" }).click();
+		await page.getByRole("button", { name: "New habit" }).click();
 		await page.waitForTimeout(300);
 
 		const nameInput = page.getByRole("textbox", { name: "Name" });

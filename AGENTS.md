@@ -28,6 +28,10 @@ Notes on auth (added with the multi-user rollout):
   scrypt hash in the code — pass the real one via `POMOTASK_TEST_PASSWORD`.
 - The spec copies the API login's cookie into the browser context, since the
   Playwright `request` and `page` fixtures don't share cookies.
+- `APP_URL` must use `localhost`, never `127.0.0.1`. The session cookie is set `Secure`
+  (`src/routes/api/auth/+server.ts`), so a cookie jar drops it over plain http on a host
+  that isn't a secure context — every `/api/*` call then answers 401, which reads exactly
+  like broken auth rather than a hostname. (`localhost` is exempt; `127.0.0.1` is not.)
 
 ### Playwright on this machine (no system `playwright`, no browsers cache)
 The nix-store `@playwright/test` symlink in the prerequisite above is gone after a
