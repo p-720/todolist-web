@@ -142,6 +142,9 @@
   .quote-text {
     color: #cdd6f4;
     font-style: italic;
+    /* newlines in the saved quote must render as line breaks */
+    white-space: pre-line;
+    overflow-wrap: anywhere;
   }
 
   .quote-placeholder {

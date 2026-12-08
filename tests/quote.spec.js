@@ -53,4 +53,15 @@ test.describe("Quote banner", () => {
 		await page.waitForTimeout(500);
 		await expect(page.locator(".quote-placeholder")).toContainText("add a quote");
 	});
+
+	test("multiline quote keeps its line breaks", async ({ page, request }) => {
+		const twoLines = `line one ${Date.now()}\nline two`;
+		await request.put(`${BASE_URL}/api/quote`, { data: { content: twoLines } });
+		await page.reload();
+		await page.waitForTimeout(500);
+
+		// innerText reflects rendered line boxes, so it proves the break survived layout
+		const text = await page.locator(".quote-text").evaluate((el) => el.innerText);
+		expect(text.trim()).toBe(`❝ ${twoLines}`);
+	});
 });
