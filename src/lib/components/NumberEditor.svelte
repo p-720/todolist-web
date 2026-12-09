@@ -2,14 +2,19 @@
   import { onMount, onDestroy } from 'svelte';
   import { base } from '$app/paths';
   import { send } from '$lib/stores/sync.js';
+  import { isRaise } from '$lib/celebration/tier.js';
+  import { anchorFor, celebrate } from '$lib/stores/celebration.js';
 
   export let habitId;
   export let date;
   export let description;
   export let value; // current value from server (can be null)
+  // The whole habit, not just the id: the celebration ladder needs its type and minimum.
+  export let habit = null;
   export let onSaved;
   export let onClosed;
 
+  let dialogEl = null;
   let newVal = value !== null && value !== undefined ? value.toString() : '';
   let hasData = value !== null && value !== undefined;
 
@@ -36,12 +41,18 @@
       return;
     }
 
+    const next = Number(newVal);
     await fetch(`${base}/api/sessions?type=value`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ habitId, date, value: Number(newVal) }),
+      body: JSON.stringify({ habitId, date, value: next }),
     });
     send({ type: 'sessions:update' });
+
+    // Only a higher number: overwriting a day downwards is a correction, not a moment.
+    if (isRaise(value, next)) {
+      celebrate({ habit: habit || { id: habitId, habit_type: 'number' }, change: { value: next, date }, anchor: anchorFor(dialogEl) });
+    }
 
     onSaved();
     onClosed();
@@ -56,7 +67,7 @@
 </script>
 
 <div class="overlay" on:click={onClosed} on:keydown={(e) => { if (e.key === 'Escape') onClosed(); if (e.key === 'Enter') { e.preventDefault(); save(); } }}>
-  <div class="dialog" on:click|stopPropagation>
+  <div class="dialog" bind:this={dialogEl} on:click|stopPropagation>
     <div class="title">{description} — {date}</div>
     {#if hasData}
       <div class="current">Current: {value}</div>

@@ -20,6 +20,7 @@
   import WorkoutView from '$lib/components/WorkoutView.svelte';
   import RestTimerCard from '$lib/components/RestTimerCard.svelte';
   import { configureRest, restActive, restProgress } from '$lib/stores/rest.js';
+  import { loadCelebration } from '$lib/stores/celebration.js';
   import { beep, buzz } from '$lib/sfx.js';
   import { notifyRestEnd } from '$lib/rest-notify.js';
 
@@ -150,6 +151,8 @@
       },
     });
     loadData();
+    // Parallel on purpose: a tap must never wait on this to know how loud to be.
+    loadCelebration();
     const onSync = () => loadData();
     window.addEventListener('sync:habits', onSync);
     window.addEventListener('sync:sessions', onSync);

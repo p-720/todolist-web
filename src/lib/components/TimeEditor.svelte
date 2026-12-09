@@ -2,13 +2,18 @@
   import { onMount, onDestroy } from 'svelte';
   import { base } from '$app/paths';
   import { send } from '$lib/stores/sync.js';
+  import { isRaise } from '$lib/celebration/tier.js';
+  import { anchorFor, celebrate } from '$lib/stores/celebration.js';
 
   export let habitId;
   export let date;
   export let description;
   export let durationSeconds; // initial seconds from server
+  export let habit = null;
   export let onSaved;
   export let onClosed;
+
+  let dialogEl = null;
 
   let minutes = Math.floor(durationSeconds / 60);
   let seconds = durationSeconds % 60;
@@ -51,6 +56,11 @@
     send({ type: 'sessions:update' });
     window.dispatchEvent(new CustomEvent('sync:sessions'));
 
+    // Hand-entered time is a completion like a stopped run: same ladder, same floor.
+    if (isRaise(durationSeconds, total)) {
+      celebrate({ habit: habit || { id: habitId, habit_type: 'timer' }, change: { seconds: total, date }, anchor: anchorFor(dialogEl) });
+    }
+
     onSaved();
     onClosed();
   }
@@ -65,7 +75,7 @@
 </script>
 
 <div class="overlay" on:click={onClosed} on:keydown={(e) => { if (e.key === 'Escape') onClosed(); if (e.key === 'Enter') { e.preventDefault(); save(); } }}>
-  <div class="dialog" on:click|stopPropagation>
+  <div class="dialog" bind:this={dialogEl} on:click|stopPropagation>
     <div class="title">{description} — {date}</div>
     {#if hasData}
       <div class="current">Current: {Math.floor(durationSeconds / 60)}m {durationSeconds % 60}s</div>

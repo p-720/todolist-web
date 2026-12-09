@@ -568,3 +568,184 @@ Make the recorded session duration come from one guarded, server-clocked calcula
 - Thresholds: `GHOST_TTL = MAX_SESSION = 6h` (legit long sessions in the DB top out at 3.5h "Chilling").
 - No back-fill/auto-repair: no anomalous rows found in the last 120 days.
 - Cross-device wall-clock skew stops mattering once the server clock drives elapsed; rofi/polybar/Android stay display-only (they never post sessions).
+
+---
+
+# Feature: check-off celebrations (2026-12-09)
+
+## Goal
+
+Every check-off feels good, and the better it is, the bigger it gets. A floor that always
+looks intentional, four tiers that escalate on what the day actually achieved, one canvas,
+one chime family, nothing that lags behind the finger.
+
+Design was grilled to a fixed tree first; the decisions below are settled, not proposals.
+
+## Decisions (settled)
+
+- **Triggers: everything the user causes.** Boolean check (today and backfill), number save
+  that *raises* the value, timer stop. Uncheck is not an achievement: dim pop, no chime.
+- **Local device only.** The checking device celebrates; other tabs get a quiet 300 ms glow
+  off the existing `sync:sessions` (a chime from a tab you aren't looking at is a jump
+  scare). `send()` already distinguishes local from remote.
+- **Boolean tier input = streak. Number tier input = your own history** (not ratio to
+  `min_value`; that was rejected). Timer = elapsed ÷ `timer_duration_seconds`.
+- **Four tiers, floor already good.** Three can't separate "7-day streak" from "whole day
+  done"; five is fiddling.
+- **Sound is synthesised, not shipped.** `sfx.js` already owns the one-context/unlock rule
+  and the iOS "about four live contexts" lesson; an asset would need precaching on a PWA
+  that currently precaches nothing.
+- **On by default**, mute flag persisted per user in the DB (rides the `workout_rest_sound`
+  pattern). iOS Safari has no `navigator.vibrate` at all — haptics are Android-only, so on
+  iPhone the chime is the second channel.
+- **Android: later.** Separate Kotlin repo (`/mnt/new/todolist-android`), this repo can't
+  reach it. Prove the tier table here first.
+
+## Tier table
+
+| | boolean | number | timer | effect |
+|--|--|--|--|--|
+| T1 | any check | ≥ 1.0× 14-day mean | < 25% of target | ring burst out of the circle, 120 ms scale pop, one note |
+| T2 | streak 2–6 | ≥ 1.25× mean **and** +1 | 25–75 % | 3-note rise, row-wide glow sweep, 6–10 petals |
+| T3 | streak 7–29 | ≥ 1.75× mean **and** +1 | 75–100 % | numeral punch-in, flame badge, 5-note run |
+| T4 | streak 30/100/365, 7/7 week, last incomplete habit of the day | new all-time best | new best duration | full-screen confetti, chord swell, Android haptic roll |
+
+Rules that make the table honest:
+
+- Ratio bands need **both** the ratio and an absolute +1, or a habit averaging 1.2 a day
+  treats "2" as a 1.67× blowout and every day is T3.
+- Cold start: first value ever logged on a number/timer habit → T2, not confetti.
+- Timer under 25 % of target → T1, never nothing. A 4-second stop must not look like a
+  failure.
+- T4 latches per `(habit, date, kind)` for the session: toggle-spam and re-saving the same
+  number cannot farm confetti.
+- Backfill (past-day cell) is capped at T1. A cell filled for last Tuesday doesn't own the
+  screen.
+- Uncheck: no chime, 90 ms dim pop. Nothing else.
+
+## Data
+
+`GET /api/sessions?type=context` → `{ [habitId]: { streak, allTimeBest, last14: number[],
+todayDone: boolean } }`, fetched **in parallel** with the existing habits + weekdata calls
+at load. New endpoint rather than folded into `GET /api/habits` (keeps the habits tree
+clean) and rather than `/api/stats?month=` (per-month, heavier, and re-derives streaks we
+don't need).
+
+Why a warm call at all: `getStreak()` lives in `db.ts` and walks the habit's whole session
+history, while the client only holds the current week (`weekDataStore`). Without it the
+tier would have to wait on the POST's round trip — a chime 300 ms behind the finger reads
+as a glitch. The client bumps its own cached streak/allTimeBest optimistically on success,
+so the cache cannot go stale within a session.
+
+## Files
+
+- `src/lib/celebration/tier.js` — pure function, no window/document: `tierFor({habit, context,
+  change})` → `1|2|3|4` + `kind` (for T4 latching). This is the part tests own.
+- `src/lib/celebration/particles.js` — canvas confetti, object-pooled.
+- `src/lib/components/CelebrationLayer.svelte` — one fixed canvas, mounted in `+layout.svelte`
+  (survives tab switches), `pointer-events: none`.
+- `src/lib/sfx.js` — extend, don't fork: `chime(tier)`.
+- `src/lib/components/HabitRow.svelte` — call sites for boolean toggle, number save, timer stop.
+- `src/lib/components/NumberEditor.svelte`, `TimeEditor.svelte` — report the saved value out.
+- `src/routes/+page.svelte` — warm the context, speaker toggle in `page-head`.
+- `src/routes/api/sessions/+server.ts` + `db.ts` — `type=context`, celebration flag column.
+
+## Effects spec
+
+- **CSS for T1/T2** (compositor-only transforms, zero JS per frame). One fixed canvas for
+  T3/T4.
+- Canvas budget: ≤ 160 particles, 1.2 s life, DPR capped at 2, RAF loop stops itself when
+  the last particle dies and removes the canvas from layout, skip while
+  `document.hidden`.
+- `prefers-reduced-motion: reduce` → no particles, colour pop + glow only, sound unchanged.
+  Nothing in the app honours it today; this is the first place it means something.
+- **Sound: one C-major pentatonic family** — C5 D5 E5 G5 A5 C6 — so every tier is a subset
+  of the same chord and nothing ever clashes. T1 one note (~180 ms), T2 three-note rise
+  (~450 ms), T3 five-note resolving run (~800 ms), T4 stacked chord swell (~1.4 s). Sine /
+  triangle, 20–30 ms ramps, peak gain ~0.12 — deliberately under the rest beep's 0.16 so a
+  habit tap can never sound louder than a timer.
+- **Rest-beep interlock**: if the rest beep fired in the last 1.5 s, the chime skips.
+  Otherwise a habit tap during a rest-end is two sounds fighting.
+
+## Tasks
+
+- [x] 1. `tests/celebration-tier.test.mjs` first (`node`, `node:assert`, no browser) — every
+      band boundary, the ratio+delta guard, cold start, null `min_value`, backfill cap,
+      T4 latch. 13 tests. Two bands moved while writing it: a timer's target outranks the
+      cold-start courtesy (a 100 s stop against a 30-minute target is the floor on your
+      first run too), and the "delta of exactly 1" case had to be an integer one — number
+      habits store INTEGERs, so a fractional ratio band can never be the only reason.
+- [x] 2. `src/lib/celebration/tier.js` — the table as data, `tierFor({habit, context,
+      change})` → `{tier, kind}`, plus `isRaise()` for the overwrite rule.
+- [x] 3. `GET /api/celebrations` returns `{sound, context}` in one call, `PATCH` writes the
+      flag. Not `sessions?type=context`: the mute switch needs a write endpoint anyway, and
+      a settings read does not belong on the sessions route.
+      — the flag is a row in the existing per-user `settings` key/value table, so no
+        migration and no new column on the live DB.
+      — `getCelebrationContext` in `db.ts` (4 queries per habit: streak run, all-time best,
+        last 14 days, today), and `getStreakRun` is new: `getStreak()` demands today and
+        answers 0 otherwise, which ranks a five-day streak as a first-ever check.
+- [x] 4. Warm it in `+page.svelte` next to `loadData`, in parallel on purpose.
+- [x] 5. Speaker toggle in the **habit list header**, not `page-head`: `.page-head` is
+      `display: none` below 900px, so a toggle there is invisible on the phone that needs it.
+- [x] 6. `sfx.js` → `chime(tier)` (one C-major pentatonic family, sine + a detuned triangle
+      sub, exponential decay, peak 0.12) + `celebrateBuzz(tier)` + `lastBeepAt` for the
+      1.5 s rest-beep interlock.
+- [x] 7. T1/T2 CSS in `HabitRow.svelte` — scale pop, `box-shadow` ring burst, brightness
+      flash. The ring is a shadow spread rather than a pseudo-element because `.circle`
+      clips its own overflow for the label ellipsis.
+- [x] 8. `src/lib/celebration/particles.js` (no `CelebrationLayer.svelte`): it attaches its
+      own fixed canvas on the first burst and removes it with the last particle, so it
+      survives tab switches and works from the two editor sheets without a mount point.
+      Pooled, capped at 320, DPR ≤ 2, skips hidden tabs, never throws.
+- [x] 9. Wired: boolean `toggleBoolean`, `NumberEditor` save (raise only), `TimeEditor`
+      save (raise only), `HabitRow.stopTimer`, and `uncelebrate()` for the un-check.
+      — extracted `dayState`/`weekDates` into `src/lib/habit-state.js` so the circles and
+        the ladder cannot disagree about what "done" means.
+      — second bug from the browser pass: "last habit of the day" never fired, because
+        `weekDataStore` only refreshes on the next `loadData`, so the habit checked one
+        second ago still looked open. A local `doneToday` set now covers the gap.
+- [x] 10. `tests/celebration.spec.js` — mints its own token like `workouts.spec.js`, so it
+      needs no password; `pomotask.spec.js` does, which is why it is not the home for this.
+      Asserts the floor draws no canvas, the jackpot does, and the canvas leaves the DOM.
+      Pop classes are deliberately not asserted: they live half a second.
+- [ ] 11. Browser pass at 390 / 900 / 1440, plus `prefers-reduced-motion` emulated.
+      Verified by DOM at 390 and 1280, and reduced motion at 390 (no canvas, no console
+      errors, 4 664 lit canvas pixels on the jackpot, canvas gone after 2 s). **Still owed:
+      a human look** — whether the chime is pleasant and the confetti density right is not
+      something a log line answers, and 900/1440 were never opened.
+
+## Deployed (2026-12-09, box 192.168.1.25)
+
+- Rehearsed against the box's own DB first (snapshot + `build/` + the repo's
+  `data/auth-secret` in a scratch dir at :4311). That found a **test** assumption, not a
+  bug: the e2e asserted "last habit of the day" from two scratch habits, which is
+  unreachable on an account with 37 active habits. The spec now proves the same two
+  things with a fresh boolean (floor) and a record-beating number value (jackpot), which
+  is deterministic on any account.
+- Shipped `build/` only — no dependency change, so no `npm ci`. Old chunks stay in place
+  (tar over, never `mv`) so a phone holding a cached shell still resolves its own names.
+  DB snapshotted with `VACUUM INTO` before the restart; `build` copied to
+  `/opt/tmp/build.pre-20261209-*` first.
+- **User-caught gap, same evening**: saving a number or a hand-entered time played the
+  chime and left the square still. The pop was wired to the two click handlers, which the
+  two editor sheets do not have a handle on. It now travels from `celebrate()` as a
+  `celebrate:pop` window event carrying `{habitId, date, tier}`, so every path — click,
+  number sheet, time sheet, timer stop — animates the same square the same way. Pinned by
+  a MutationObserver in `celebration.spec.js` (the class lives half a second; asserting it
+  after the fact would be a race, recording it is not). Redeployed.
+- Measured on the box afterwards: `/api/celebrations` was 158–167 ms warm for 37 habits
+  against a 41 ms `/api/habits` baseline. Cause was `db.prepare()` inside the per-habit
+  loop — 4 compiles × 37 habits. Statements are now prepared once and looped: 70–86 ms.
+  Re-deployed, re-measured, then verified with a box-minted token (`200`, 37 entries, none
+  malformed) and `401` unauthenticated.
+
+
+## Not doing
+
+- Android parity (separate repo, later).
+- Live-syncing the mute flag between open tabs — needs a new WS message type for a switch
+  nobody flips twice; the next load picks it up.
+- A "N days above average in a row" combo for number habits; history comparison is enough
+  escalation already.
+- Sound on uncheck.

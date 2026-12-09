@@ -919,6 +919,81 @@ export function getStreak(habitId, userId) {
 	return streak;
 }
 
+// --- Celebration context ---
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function isoDate(ms) {
+	return new Date(ms).toISOString().slice(0, 10);
+}
+
+// The streak the celebration needs: the run of consecutive days ending today, or ending
+// yesterday while today is still open. getStreak() demands today and answers 0 otherwise,
+// which would rank a five-day streak as a first-ever check.
+function streakRun(dates, today) {
+	const set = new Set(dates.map((r) => r.date));
+	const todayMs = Date.parse(`${today}T00:00:00Z`);
+	// A hand-edited future row would otherwise shift the whole run by a day.
+	let cursor = set.has(today) ? todayMs : todayMs - DAY_MS;
+	let run = 0;
+	while (set.has(isoDate(cursor))) {
+		run++;
+		cursor -= DAY_MS;
+	}
+	return run;
+}
+
+// One map for the whole check-off ladder, fetched with the habits at page load so a tap
+// never has to wait on a round trip to know how loud it should be.
+//
+// Statements are prepared once and looped over the habits: compiling four per habit cost
+// ~90 ms of the ~160 ms this endpoint takes on the armv7 box, which is a page-load path.
+export function getCelebrationContext(userId, today) {
+	const db = getDb();
+	const habits = getActiveHabits(userId);
+
+	const qDates = db.prepare(
+		`SELECT DISTINCT date FROM sessions WHERE habit_id = ? AND ${OWNED_HABIT} AND date <= ?`,
+	);
+	const qBestValue = db.prepare(
+		`SELECT MAX(value) AS best FROM sessions WHERE habit_id = ? AND ${OWNED_HABIT}`,
+	);
+	// Timers: the record is a DAY total, not a single run — two 20-minute runs are a
+	// better day than one 35-minute run, and that is what the circle shows.
+	const qBestDay = db.prepare(
+		`SELECT MAX(total) AS best FROM (SELECT SUM(duration_seconds) AS total FROM sessions WHERE habit_id = ? AND ${OWNED_HABIT} GROUP BY date)`,
+	);
+	const qHistory = db.prepare(
+		`SELECT date, COALESCE(SUM(duration_seconds), 0) AS seconds, COALESCE(MAX(value), 0) AS value
+		 FROM sessions WHERE habit_id = ? AND ${OWNED_HABIT} AND date <= ?
+		 GROUP BY date ORDER BY date DESC LIMIT 14`,
+	);
+	const qToday = db.prepare(
+		`SELECT COUNT(*) AS cnt FROM sessions WHERE habit_id = ? AND ${OWNED_HABIT} AND date = ?`,
+	);
+
+	const out = {};
+	for (const habit of habits) {
+		let allTimeBest = null;
+		if (habit.habit_type === "number") {
+			allTimeBest = qBestValue.get(habit.id, userId)?.best ?? null;
+		} else if (habit.habit_type === "timer") {
+			allTimeBest = qBestDay.get(habit.id, userId)?.best ?? null;
+		}
+
+		const history = qHistory.all(habit.id, userId, today);
+		out[habit.id] = {
+			// `streak` excludes today when today is unlogged; the client adds the check it
+			// is about to make (see celebration/tier.js).
+			streak: streakRun(qDates.all(habit.id, userId, today), today),
+			allTimeBest,
+			last14: history.map((r) => (habit.habit_type === "timer" ? r.seconds : r.value)),
+			todayDone: qToday.get(habit.id, userId, today).cnt > 0,
+		};
+	}
+	return out;
+}
+
 // --- Week Summary ---
 
 export function getWeekSummary(habitId, userId) {

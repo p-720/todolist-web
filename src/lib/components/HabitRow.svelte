@@ -7,6 +7,8 @@
   import { send } from '$lib/stores/sync.js';
   import TimeEditor from './TimeEditor.svelte';
   import NumberEditor from './NumberEditor.svelte';
+  import { dayState, formatDuration, weekDates } from '$lib/habit-state.js';
+  import { anchorFor, celebrate, uncelebrate } from '$lib/stores/celebration.js';
 
   export let habit;
   export let onEdit = null;
@@ -32,29 +34,29 @@
   onMount(() => {
     buildCircles();
     const interval = setInterval(() => tick = tick + 1, 1000);
+    const onPop = (e) => {
+      if (e.detail?.habitId === habit.id) popCircle(e.detail.date, e.detail.tier);
+    };
+    window.addEventListener('celebrate:pop', onPop);
     return () => {
       unsub();
       weekDataUnsub();
       clearInterval(interval);
+      window.removeEventListener('celebrate:pop', onPop);
     };
   });
 
   function buildCircles() {
-    const today = dayjs();
-    const dayOfWeek = today.day(); // 0=Sun
-    const monday = today.subtract((dayOfWeek + 6) % 7, 'day').startOf('day');
+    const dayOfWeek = dayjs().day(); // 0=Sun
 
-    circles = [];
-    for (let i = 0; i < 7; i++) {
-      const date = monday.add(i, 'day');
-      circles.push({
-        date: date.format('YYYY-MM-DD'),
-        dayLetter: ['M', 'T', 'W', 'T', 'F', 'S', 'S'][i],
-        isToday: i === ((dayOfWeek + 6) % 7),
-        label: '',
-        state: 'empty', // empty | partial | complete | active
-      });
-    }
+    circles = weekDates(new Date()).map((date, i) => ({
+      date,
+      dayLetter: ['M', 'T', 'W', 'T', 'F', 'S', 'S'][i],
+      isToday: i === ((dayOfWeek + 6) % 7),
+      label: '',
+      state: 'empty', // empty | partial | complete | active
+      pop: 0,
+    }));
 
     updateCircleData();
   }
@@ -71,46 +73,20 @@
     const newCircles = [];
     for (const circle of circles) {
       const daySessions = sessionMap[circle.date] || [];
-      const data = processCircleData(habit, daySessions);
+      const data = dayState(habit, daySessions);
       newCircles.push({ ...circle, label: data.label, state: data.state });
     }
     circles = newCircles;
   }
 
-  function formatDuration(totalSeconds) {
-    const hrs = Math.floor(totalSeconds / 3600);
-    const mins = Math.floor((totalSeconds % 3600) / 60);
-    if (hrs > 0) return `${hrs}h`;
-    if (mins > 0) return `${mins}m`;
-    return `${totalSeconds}s`;
-  }
-
-  function processCircleData(habit, sessions) {
-    if (habit.habit_type === 'timer') {
-      let totalSeconds = 0;
-      for (const s of sessions) totalSeconds += s.duration_seconds;
-      const label = formatDuration(totalSeconds);
-      if (totalSeconds > 0) return { label, state: 'complete' };
-      return { label: '', state: 'empty' };
-    }
-
-    if (habit.habit_type === 'boolean') {
-      if (sessions.length > 0) return { label: '✓', state: 'complete' };
-      return { label: '', state: 'empty' };
-    }
-
-    if (habit.habit_type === 'number') {
-      const val = sessions[0]?.value;
-      if (val !== null && val !== undefined) {
-        if (habit.min_value !== null && habit.min_value !== undefined && val >= habit.min_value) {
-          return { label: String(val), state: 'complete' };
-        }
-        return { label: String(val), state: 'partial' };
-      }
-      return { label: '', state: 'empty' };
-    }
-
-    return { label: '', state: 'empty' };
+  // Cleared on a timer so the same tier can replay: an animation class that is still
+  // there does nothing the second time.
+  function popCircle(date, tier) {
+    const ms = tier >= 4 ? 1300 : tier >= 3 ? 850 : 520;
+    circles = circles.map(c => c.date === date ? { ...c, pop: tier } : c);
+    setTimeout(() => {
+      circles = circles.map(c => c.date === date ? { ...c, pop: 0 } : c);
+    }, ms);
   }
 
   function startLongPress(circle) {
@@ -134,20 +110,20 @@
     return activeTimer?.activeHabitId === habit.id && activeTimer?.running && circle.isToday;
   }
 
-  function onCircleClick(circle) {
+  function onCircleClick(circle, el) {
     if (suppressNextClick) {
       suppressNextClick = false;
       return;
     }
-    handleCircleClick(circle);
+    handleCircleClick(circle, el);
   }
 
-  async function handleCircleClick(circle) {
+  async function handleCircleClick(circle, el = null) {
     if (wasLongPress) { wasLongPress = false; return; }
     if (habit.habit_type === 'timer') {
       openTimeEditor(circle);
     } else if (habit.habit_type === 'boolean') {
-      toggleBoolean(habit.id, circle.date);
+      toggleBoolean(habit.id, circle.date, el);
     } else if (habit.habit_type === 'number') {
       openNumberInput(habit, circle.date);
     }
@@ -173,6 +149,7 @@
     // duration-only by design — the circle (check/value) stays as-is.
     if (habit.habit_type === 'timer') {
       circles = circles.map(c => c.date === date ? { ...c, state: 'complete', label } : c);
+      celebrate({ habit, change: { seconds: res.elapsed, date } });
     }
   }
 
@@ -192,7 +169,7 @@
     editingCircle = null;
   }
 
-  async function toggleBoolean(habitId, date) {
+  async function toggleBoolean(habitId, date, el = null) {
     const res = await fetch(`${base}/api/sessions?type=has&habitId=${habitId}&date=${date}`);
     const data = await res.json();
 
@@ -206,6 +183,13 @@
       });
     }
     send({ type: 'sessions:update' });
+
+    const isToday = circles.find(c => c.date === date)?.isToday !== false;
+    if (data.has) {
+      uncelebrate({ habit, change: { date }, anchor: anchorFor(el) });
+    } else {
+      celebrate({ habit, change: { isToday, date }, anchor: anchorFor(el) });
+    }
 
     const newState = data.has ? 'empty' : 'complete';
     const newLabel = data.has ? '' : '✓';
@@ -254,9 +238,9 @@
   <div class="circles-row">
     {#each circles as circle (circle.date)}
       <button
-        class="circle {circle.state ? 'circle-' + circle.state : ''} {circle.isToday ? 'circle-today' : ''}"
+        class="circle {circle.state ? 'circle-' + circle.state : ''} {circle.isToday ? 'circle-today' : ''} {circle.pop ? 'circle-pop-' + circle.pop : ''}"
         class:circle-active={isCircleActive(circle)}
-        on:click={() => onCircleClick(circle)}
+        on:click={(e) => onCircleClick(circle, e.currentTarget)}
         on:contextmenu={(e) => {
         if (habit.habit_type !== 'timer' || !circle.isToday) return;
         e.preventDefault();
@@ -293,7 +277,7 @@
         cancelLongPress();
         if (habit.habit_type !== 'timer' || !circle.isToday) return;
         if (!wasLongPress && !touchMoved) {
-          handleCircleClick(circle);
+          handleCircleClick(circle, e.currentTarget);
         }
         suppressNextClick = true;
         wasLongPress = false;
@@ -312,6 +296,7 @@
   </div>
   {#if showTimeEditor && editingCircle}
     <TimeEditor
+      habit={habit}
       habitId={habit.id}
       date={editingCircle.date}
       description={habit.description}
@@ -322,6 +307,7 @@
   {/if}
   {#if showNumberEditor && editingNumber}
     <NumberEditor
+      habit={habit}
       habitId={habit.id}
       date={editingNumber.date}
       description={habit.description}
@@ -436,6 +422,57 @@
     background: #cba6f7;
     color: #1e1e2e;
     box-shadow: 0 0 12px rgba(203, 166, 247, 0.4);
+  }
+
+  /* The ring is a box-shadow spread, not a pseudo-element: .circle clips its own
+     overflow for the label ellipsis, which would cut an expanding child off. */
+  .circle-pop-1 {
+    --ring: rgba(166, 227, 161, 0.55);
+    animation: circle-pop 340ms cubic-bezier(0.2, 0.9, 0.3, 1.35);
+  }
+
+  .circle-pop-2 {
+    --ring: rgba(180, 190, 254, 0.6);
+    animation: circle-pop 420ms cubic-bezier(0.2, 0.9, 0.3, 1.4), ring-burst 520ms ease-out;
+  }
+
+  .circle-pop-3 {
+    --ring: rgba(203, 166, 247, 0.75);
+    animation: circle-pop 480ms cubic-bezier(0.2, 0.9, 0.3, 1.45), ring-burst 620ms ease-out,
+      pop-flash 480ms ease-out;
+  }
+
+  .circle-pop-4 {
+    --ring: rgba(249, 226, 175, 0.85);
+    animation: circle-pop 560ms cubic-bezier(0.2, 0.9, 0.3, 1.5), ring-burst 780ms ease-out,
+      pop-flash 560ms ease-out;
+  }
+
+  @keyframes circle-pop {
+    0% { transform: scale(1); }
+    38% { transform: scale(1.22); }
+    100% { transform: scale(1); }
+  }
+
+  @keyframes ring-burst {
+    0% { box-shadow: 0 0 0 0 var(--ring), 0 0 18px var(--ring); }
+    100% { box-shadow: 0 0 0 13px transparent, 0 0 34px transparent; }
+  }
+
+  @keyframes pop-flash {
+    0% { filter: brightness(1.45); }
+    100% { filter: brightness(1); }
+  }
+
+  /* Motion off is not feedback off: the colour and the ring stay, the movement goes. */
+  @media (prefers-reduced-motion: reduce) {
+    .circle-pop-1,
+    .circle-pop-2,
+    .circle-pop-3,
+    .circle-pop-4 {
+      animation: none;
+      box-shadow: 0 0 0 3px var(--ring);
+    }
   }
 
   @media (min-width: 900px) {

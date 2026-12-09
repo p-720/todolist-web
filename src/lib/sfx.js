@@ -55,6 +55,7 @@ if (typeof window !== "undefined") {
 
 export function beep() {
 	const ac = audio();
+	lastBeepAt = nowMs();
 	if (!ac) return;
 	// A hidden tab can suspend the context again after the unlock, so it is worth asking
 	// once per beep rather than only once per page.
@@ -84,4 +85,100 @@ export function beep() {
 
 export function buzz(pattern = PATTERN_MS) {
 	if (typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(pattern);
+}
+
+// --- celebration chime ---
+// One pentatonic family for every tier, so a bigger celebration is the same chord with
+// more of it, not a different noise. C major pentatonic: nothing here can clash.
+const C5 = 523.25;
+const D5 = 587.33;
+const E5 = 659.25;
+const G5 = 783.99;
+const A5 = 880;
+const C6 = 1046.5;
+
+// Under the rest beep's 0.16 on purpose: a habit tap must never sound louder than a
+// timer that matters.
+const CHIME_PEAK = 0.12;
+const CHIME_RAMP = 0.02;
+// Two sounds at once read as a glitch, so a chime stays quiet while a rest beep rings.
+const REST_GUARD_MS = 1500;
+
+// The rest triple beep is the other thing that makes noise on this page, and it lands
+// from a timer, not a gesture — whoever hears it has just finished a set.
+const CHIMES = {
+	1: { notes: [[G5, 0]], length: 0.22 },
+	2: { notes: [[E5, 0], [G5, 0.12], [C6, 0.24]], length: 0.3 },
+	3: { notes: [[C5, 0], [E5, 0.1], [G5, 0.2], [A5, 0.3], [C6, 0.4]], length: 0.36 },
+	4: { notes: [[C5, 0], [E5, 0], [G5, 0], [A5, 0.14], [C6, 0.28]], length: 1.1 },
+};
+
+let lastBeepAt = -Infinity;
+
+function nowMs() {
+	return typeof performance !== "undefined" ? performance.now() : Date.now();
+}
+
+function note(ac, hz, at, duration) {
+	const osc = ac.createOscillator();
+	osc.type = "sine";
+	osc.frequency.value = hz;
+
+	// A quieter detuned triangle under the sine is what makes it read as a bell rather
+	// than a test tone.
+	const sub = ac.createOscillator();
+	sub.type = "triangle";
+	sub.frequency.value = hz * 1.003;
+	const subGain = ac.createGain();
+	subGain.gain.value = 0.35;
+
+	const gain = ac.createGain();
+	gain.gain.setValueAtTime(0, at);
+	gain.gain.linearRampToValueAtTime(CHIME_PEAK, at + CHIME_RAMP);
+	// Exponential decay is the part that sounds like a struck bell; a linear one sounds
+	// like a key being released.
+	gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+
+	osc.connect(gain);
+	sub.connect(subGain).connect(gain);
+	gain.connect(ac.destination);
+
+	osc.start(at);
+	sub.start(at);
+	osc.stop(at + duration);
+	sub.stop(at + duration);
+}
+
+// Returns whether it actually played, so the caller (and a browser check) can tell a
+// muted chime from a silent one.
+export function chime(tier) {
+	const spec = CHIMES[tier] || CHIMES[1];
+	if (nowMs() - lastBeepAt < REST_GUARD_MS) return false;
+
+	const ac = audio();
+	if (!ac) return false;
+	if (ac.state !== "running") ac.resume().catch(() => {});
+
+	try {
+		const start = ac.currentTime + 0.02;
+		for (const [hz, offset] of spec.notes) {
+			note(ac, hz, start + offset, spec.length);
+		}
+	} catch {
+		return false;
+	}
+	return true;
+}
+
+// Android only: iOS Safari has no navigator.vibrate at all. buzz() no-ops there, which is
+// why the chime has to carry the moment on its own.
+const CELEBRATION_BUZZ = {
+	1: [12],
+	2: [12, 40, 12],
+	3: [10, 30, 10, 30, 10],
+	4: [18, 40, 18, 40, 42],
+};
+
+export function celebrateBuzz(tier) {
+	buzz(CELEBRATION_BUZZ[tier] || CELEBRATION_BUZZ[1]);
 }

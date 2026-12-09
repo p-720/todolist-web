@@ -5,6 +5,7 @@
   import { goto } from '$app/navigation';
   import { logout } from '$lib/stores/auth.js';
   import { hideCompletedStore, weekDataStore } from '$lib/stores/timer.js';
+  import { celebrationStore, setCelebrationSound } from '$lib/stores/celebration.js';
   import HabitRow from './HabitRow.svelte';
 
   export let groupsStore;
@@ -318,6 +319,10 @@
           <button class="note-btn" on:click={() => onOpenNote?.()}>📝 Note</button>
         </div>
         <div class="header-toggles">
+          <button class="archive-toggle sound-toggle" class:muted={!$celebrationStore.sound} on:click={() => setCelebrationSound(!$celebrationStore.sound)}
+            aria-label={$celebrationStore.sound ? 'Mute check-off sounds' : 'Unmute check-off sounds'}>
+            {$celebrationStore.sound ? '🔔 Sound on' : '🔕 Sound off'}
+          </button>
           <button class="hide-toggle" class:active={hideCompleted} on:click={toggleHideCompleted}
             aria-label={hideCompleted ? 'Show all' : 'Hide done'}>
             {hideCompleted ? '👁️ Show all' : '🙈 Hide done'}
@@ -549,6 +554,12 @@
 
   .archive-toggle.back {
     margin-left: auto;
+  }
+
+  /* Muted has to look chosen, not broken: same weight as an active chip, duller colour. */
+  .sound-toggle.muted {
+    color: #f38ba8;
+    border-color: #f38ba8;
   }
 
   .new-group-row {
