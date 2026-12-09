@@ -5,7 +5,8 @@
   import { restActive, restProgress, configureRest, startRest, stopRest } from '$lib/stores/rest.js';
   import { configureRestNotify } from '$lib/rest-notify.js';
   import { notifyWorkoutsChanged, isRemoteWorkoutSync } from '$lib/stores/sync.js';
-  import { bestRepsForWeight } from '$lib/workout-math.js';
+  import { bestRepsForWeight, totalVolume } from '$lib/workout-math.js';
+  import { grouped } from '$lib/format.js';
   import RestTimerCard from '$lib/components/RestTimerCard.svelte';
   import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
   import PlanEditor from '$lib/components/PlanEditor.svelte';
@@ -205,6 +206,7 @@
         for (const s of sets) s.isRecord = ids.has(s.id);
       }
       if (res.bestRepsByWeight) ex.bestRepsByWeight = res.bestRepsByWeight;
+      if (typeof res.bestVolume === 'number') ex.bestVolume = res.bestVolume;
       ex.sets = sets;
       rowDraft = { ...rowDraft, [res.id]: { weight: String(weight), reps: String(reps) } };
       // The next row should offer what you just lifted, not what the previous session
@@ -286,6 +288,7 @@
         for (const s of ex.sets || []) s.isRecord = ids.has(s.id);
       }
       if (res.bestRepsByWeight) ex.bestRepsByWeight = res.bestRepsByWeight;
+      if (typeof res.bestVolume === 'number') ex.bestVolume = res.bestVolume;
       day = { ...day };
       broadcast();
       if (!wasRecord && set.isRecord && res.prLabel) say(res.prLabel);
@@ -808,6 +811,15 @@
             </div>
           {/if}
 
+          {#if ex.sets.length}
+            {@const dayVolume = totalVolume(ex.sets)}
+            {@const best = Number(ex.bestVolume) || 0}
+            <p class="ex-volume" class:is-best={dayVolume > 0 && dayVolume >= best}>
+              Volume <strong>{grouped(dayVolume)}</strong> · best {grouped(best)} kg
+              {#if dayVolume > 0 && dayVolume >= best}<span class="best-tag">best day</span>{/if}
+            </p>
+          {/if}
+
           <div class="entry">
             <span class="field">
               <input
@@ -1289,6 +1301,35 @@
 
   .set-hint.next {
     margin-top: 4px;
+  }
+
+  .ex-volume {
+    margin: 2px 0 2px 40px;
+    font-size: 11px;
+    color: #6c7086;
+  }
+
+  .ex-volume strong {
+    color: #cdd6f4;
+    font-weight: 600;
+  }
+
+  /* Your best day is a number you beat, so it earns the one colour that means "record"
+     in this tab — the same green the volume metric uses everywhere else. */
+  .ex-volume.is-best strong {
+    color: #a6e3a1;
+  }
+
+  .best-tag {
+    margin-left: 6px;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: rgba(166, 227, 161, 0.16);
+    color: #a6e3a1;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
   }
 
   .star {

@@ -571,6 +571,51 @@ Make the recorded session duration come from one guarded, server-clocked calcula
 
 ---
 
+---
+
+# Feature: per-exercise volume on the day card (2026-12-09)
+
+## Goal
+
+On the Workout tab's day view, every exercise card says how much work it got today and
+what its best day of that lift was: `Volume 475 · best 264 kg`.
+
+## Decisions
+
+- **"Best" is the best single DAY**, not the best single set (grilled: option b). Two
+  numbers answering the same question, and a 3-set day is not compared against one set.
+- Volume is `Σ weight × reps` over the day's sets, **including unticked ones** — the same
+  rule PRs already follow (`workouts.ts:687`): letting `is_complete` change the arithmetic
+  would make the number lie.
+- Today's total is computed in the client from `sets` (already in the day payload), so a
+  set typed in mid-workout moves the line with no round trip. `best` rides the day payload
+  and every set write, because logging can raise it and deleting can lower it.
+- A day that ties its record counts (`>=`), tagged `best day` in the volume green.
+
+## Tasks
+
+- [x] `bestVolumeBuckets(userId, exerciseIds)` — one `IN (…)` query, `MAX` over a
+      `GROUP BY exercise_id, date`, the same batch shape as `bestRepsBuckets`.
+- [x] `getWorkoutDay` sends `bestVolume`; `prSnapshot` carries it so POST/PATCH `sets`
+      hand back the refreshed number.
+      — the POST route cherry-picks snapshot fields instead of spreading them, so the new
+        field had to be added there by hand; PATCH spreads and needed nothing.
+- [x] `WorkoutDay.svelte` — the line under the set rows, `totalVolume()` + `grouped()`,
+      `bestVolume` refreshed from both write responses.
+- [x] `tests/workouts.spec.js` — "the card shows the exercise's volume today beside its
+      best day": 1000 kg best day, 500 kg today, then one logged set passes the best and
+      flips the tag without a reload. `getByLabel("Weight")` matches "Set 1 weight" too, so
+      the entry fields are matched with `exact: true`.
+
+## Verified
+
+Full `tests/workouts.spec.js` against a snapshot of the box's own DB: **45 passed, 1
+failed**. The failure ("workout settings sheet at 390 … Save clear of the bottom bar",
+858.6 < 836) reproduces identically on HEAD with these changes stashed, so it is
+pre-existing and unrelated. Live check on the same snapshot: today's card reads
+`Volume 672 · best 672 kg best day`, 4 Feb's six exercises read 75/264, 90/381, 96/237,
+200/932, 200/672, 60/246, and logging 40 × 10 moves the first to 475/475 + tag in place.
+
 # Feature: check-off celebrations (2026-12-09)
 
 ## Goal

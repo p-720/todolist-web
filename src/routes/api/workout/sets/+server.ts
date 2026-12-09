@@ -31,7 +31,12 @@ export async function POST({ request }) {
 	// logging a set has to hand back the refreshed answer as well as the new row.
 	const snapshot = prSnapshot(user.id, body.exerciseId, result.id);
 	return json(
-		{ ...result, prSetIds: snapshot.prSetIds, bestRepsByWeight: snapshot.bestRepsByWeight },
+		{
+			...result,
+			prSetIds: snapshot.prSetIds,
+			bestRepsByWeight: snapshot.bestRepsByWeight,
+			bestVolume: snapshot.bestVolume,
+		},
 		{ status: 201 },
 	);
 }

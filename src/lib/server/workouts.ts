@@ -310,6 +310,27 @@ export function bestRepsBuckets(userId, exerciseIds) {
 	return buckets;
 }
 
+// Best single-DAY volume per exercise, batched like bestRepsBuckets: the day view puts
+// it next to today's total, so it has to be the same unit (a day's tonnage). A single
+// set's tonnage would compare a 3-set day against one set and read as a loss.
+export function bestVolumeBuckets(userId, exerciseIds) {
+	const buckets = new Map();
+	if (!exerciseIds.length) return buckets;
+	const db = getDb();
+	const rows = db
+		.prepare(
+			`SELECT exercise_id, MAX(day_volume) AS best FROM (
+			   SELECT exercise_id, date, SUM(weight_kg * reps) AS day_volume
+			   FROM workout_sets
+			   WHERE user_id = ? AND exercise_id IN (${exerciseIds.map(() => "?").join(",")})
+			   GROUP BY exercise_id, date
+			 ) GROUP BY exercise_id`,
+		)
+		.all(userId, ...exerciseIds);
+	for (const r of rows) buckets.set(r.exercise_id, round2(r.best || 0));
+	return buckets;
+}
+
 // Everything the log screen derives from an exercise's whole history. The day
 // endpoint computes this once at load; a write has to hand back the same answer,
 // because reloading the day rebuilds the rows under a field someone is typing in.
@@ -320,6 +341,9 @@ export function prSnapshot(userId, exerciseId, setId = null) {
 		prSetIds: events.map((e) => e.setId),
 		prLabel: event ? `New ${event.reps}-rep max` : null,
 		bestRepsByWeight: bestRepsBuckets(userId, [exerciseId]).get(exerciseId) ?? [],
+		// Recomputed on every write: adding a set can move the best day up (and deleting
+		// one can move it back down), and the card has no other chance to hear about it.
+		bestVolume: bestVolumeBuckets(userId, [exerciseId]).get(exerciseId) ?? 0,
 	};
 }
 
@@ -361,6 +385,7 @@ export function getWorkoutDay(userId, date) {
 	}
 	const exerciseIds = [...new Set(exercises.map((ex) => ex.exercise_id))];
 	const buckets = bestRepsBuckets(userId, exerciseIds);
+	const bestVolumes = bestVolumeBuckets(userId, exerciseIds);
 	// Two things the log screen cannot get from the day itself: what to prefill (the
 	// previous session's numbers, which is what makes logging fast) and which of today's
 	// sets are records. One query per exercise is fine — a day is ten exercises.
@@ -380,6 +405,9 @@ export function getWorkoutDay(userId, date) {
 			// shaped for bestRepsForWeight() in workout-math.js, which the weight
 			// field calls on every keystroke
 			bestRepsByWeight: buckets.get(ex.exercise_id) ?? [],
+			// Today's own total is computed in the client from `sets`, so a row typed in
+			// mid-set updates the line without another round trip.
+			bestVolume: bestVolumes.get(ex.exercise_id) ?? 0,
 		};
 	});
 

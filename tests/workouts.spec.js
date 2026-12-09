@@ -20,6 +20,7 @@ const SCRATCH_RENAMED = "Zz Spec Renamed Curl";
 // Its own name for the multi-device tests: two sockets of one user writing the same
 // exercise is hard enough to debug without it doubling up as another test's subject.
 const SCRATCH_SYNC = "Zz Spec Sync Curl";
+const SCRATCH_VOLUME_EXERCISE = "Zz Spec Volume Curl";
 const SCRATCH_CATEGORY = "Zz Spec Scratch Category";
 const SCRATCH_RENAMED_CAT = "Zz Spec Renamed Category";
 
@@ -858,6 +859,43 @@ test.describe("Workout tab", () => {
 		} finally {
 			await dropExercise(created.id);
 			await wipeDay(date);
+		}
+	});
+
+	test("the card shows the exercise's volume today beside its best day", async ({ page, request }) => {
+		const headers = { Authorization: `Bearer ${await mintToken()}` };
+		const created = await (
+			await request.post(api("exercises"), {
+				headers,
+				data: { name: SCRATCH_VOLUME_EXERCISE, weightIncrement: 5 },
+			})
+		).json();
+		expect(created.id).toBeTruthy();
+		const bestDay = localDate(3);
+		const today = localDate(2);
+		await wipeDay(bestDay);
+		await wipeDay(today);
+		try {
+			// 100 × 10 = a 1000 kg best day, and 50 × 10 = 500 today
+			await request.post(api("sets"), { headers, data: { exerciseId: created.id, date: bestDay, weight: 100, reps: 10 } });
+			await request.post(api("sets"), { headers, data: { exerciseId: created.id, date: today, weight: 50, reps: 10 } });
+
+			await openDay(page, today);
+			const ex = page.locator(".ex").first();
+			const line = ex.locator(".ex-volume");
+			const text = async () => (await line.innerText()).replace(/\s+/g, " ").trim();
+			expect(await text()).toBe("Volume 500 · best 1 000 kg");
+
+			// 60 × 10 = 600 more, so the day passes its own best without a reload
+			await ex.getByLabel("Weight", { exact: true }).fill("60");
+			await ex.getByLabel("Reps", { exact: true }).fill("10");
+			await ex.getByRole("button", { name: "Log" }).click();
+			await expect.poll(text).toBe("Volume 1 100 · best 1 100 kg BEST DAY");
+			await expect(line).toHaveClass(/is-best/);
+		} finally {
+			await wipeDay(bestDay);
+			await wipeDay(today);
+			await dropExercise(created.id);
 		}
 	});
 
