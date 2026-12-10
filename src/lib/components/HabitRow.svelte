@@ -250,11 +250,11 @@
     <ul class="prompts">
       {#each habit.prompts as prompt (prompt.id)}
         {@const parts = promptParts(prompt)}
-        <li class="prompt prompt-{prompt.kind}">{#if parts.prefix}<span class="prompt-kind">{parts.prefix}</span>{' '}{/if}{parts.text}</li>
+        <li class="prompt prompt-{prompt.kind}">{#if parts.prefix}<span class="prompt-kind">{parts.prefix}</span>{' '}{/if}{parts.text}{' '}<span class="prompt-arrow" aria-hidden="true">⤵</span></li>
       {/each}
     </ul>
   {/if}
-  <div class="circles-row" class:has-prompts={habit.prompts?.length}>
+  <div class="circles-row">
     {#each circles as circle (circle.date)}
       <button
         class="circle {circle.state ? 'circle-' + circle.state : ''} {circle.isToday ? 'circle-today' : ''} {circle.pop ? 'circle-pop-' + circle.pop : ''}"
@@ -437,23 +437,15 @@
     padding-left: 7px;
   }
 
-  /* The connector: the prompts above are the trigger, the squares below are where
-     it lands. Absolutely positioned on the card's own padding — padding-left here
-     would shave ~2px off every day circle, and those are the taps. */
-  .circles-row.has-prompts {
-    position: relative;
-  }
-
-  .circles-row.has-prompts::before {
-    content: "↳";
-    position: absolute;
-    left: -7px;
-    top: 50%;
-    transform: translateY(-50%);
-    font-size: 12px;
-    line-height: 1;
+  /* The connector: the prompts above are the trigger, the squares below are where it
+     lands. Inline and unicode, so it costs the day circles no width. ⤵ is U+2935 — rare
+     in Latin fonts, hence the symbol-family fallback list, which is what stops it turning
+     into a tofu box the way ↳ (U+21B3) did on Windows. */
+  .prompt-arrow {
     color: #7f849c;
-    pointer-events: none;
+    font-style: normal;
+    font-family: "Segoe UI Symbol", "Noto Sans Symbols 2", "Noto Sans Symbols", "Apple Symbols",
+      Symbola, sans-serif;
   }
 
   .circle {

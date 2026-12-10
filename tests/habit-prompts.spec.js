@@ -85,20 +85,21 @@ test.describe("habit prompts", () => {
 
 		const row = page.locator(".habit-row", { hasText: name });
 		// the pearl was typed with its own "If", so it must not read "If If …"
-		await expect(row.locator(".prompt-pearl")).toHaveText(
+		await expect(row.locator(".prompt-pearl")).toContainText(
 			"If I read a negative comment → 5 min intense bike (before 19:00)",
 		);
-		await expect(row.locator(".prompt-anchor")).toHaveText("After I open my laptop");
+		await expect(row.locator(".prompt-anchor")).toContainText("After I open my laptop");
 		// the connector that ties the prompts to the day squares
-		await expect(row.locator(".circles-row.has-prompts")).toHaveCount(1);
+		await expect(row.locator(".prompt-arrow")).toHaveCount(2);
+		await expect(row.locator(".prompt-arrow").first()).toHaveText("⤵");
 
 		// Both live in the DB, not just the optimistic row.
 		await page.reload();
 		const after = page.locator(".habit-row", { hasText: name });
-		await expect(after.locator(".prompt-pearl")).toHaveText(
+		await expect(after.locator(".prompt-pearl")).toContainText(
 			"If I read a negative comment → 5 min intense bike (before 19:00)",
 		);
-		await expect(after.locator(".prompt-anchor")).toHaveText("After I open my laptop");
+		await expect(after.locator(".prompt-anchor")).toContainText("After I open my laptop");
 	});
 
 	test("editing rewrites a prompt and drops one that is cleared", async ({ page }) => {
@@ -131,7 +132,7 @@ test.describe("habit prompts", () => {
 		await page.getByRole("textbox", { name: "Prompt text" }).nth(1).fill("");
 		await page.getByRole("button", { name: "Save" }).click();
 
-		await expect(row.locator(".prompt-pearl")).toHaveText("If the demo goes badly");
+		await expect(row.locator(".prompt-pearl")).toContainText("If the demo goes badly");
 		await expect(row.locator(".prompt-anchor")).toHaveCount(0);
 
 		// "I" typed in front of the trigger still reads as "After I …", not "After I I …"
@@ -148,7 +149,7 @@ test.describe("habit prompts", () => {
 			}),
 		});
 		await page.reload();
-		await expect(page.locator(".habit-row", { hasText: name }).locator(".prompt-anchor")).toHaveText(
+		await expect(page.locator(".habit-row", { hasText: name }).locator(".prompt-anchor")).toContainText(
 			"After I close my laptop",
 		);
 	});

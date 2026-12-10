@@ -598,11 +598,15 @@ interactivity, the habit works exactly as usual.
   deadline, no expiry, no dimming.
 - **Two kinds, two looks.** `kind` also picks the styling (anchor = quiet italic, pearl =
   accent text with a left rule). Nothing reads it for logic.
-- **An arrow ties the prompts to the squares.** The prompts are the trigger; the day
-  squares are where it lands, so the squares row is prefixed with a `↳`. It is absolutely
-  positioned on the card's own padding, not in a padding-left gutter: 13px of gutter costs
-  ~2px off every day circle, and those are the taps. Measured at 390px: 45.7px circles with
-  and without prompts.
+- **An arrow ties the prompts to the squares.** Inline `⤵` at the end of each prompt line —
+  same line as the text, pointing down at the squares. Inline, not a gutter or an overlay:
+  both of those cost the day circles width (13px of gutter is ~2px off every circle) and an
+  absolute glyph can drift onto the first circle. Measured at 390px: 45.7px circles with and
+  without prompts, no horizontal overflow.
+- **The arrow is a font glyph, which is a real risk.** First attempt was `↳` (U+21B3) and it
+  rendered as a tofu box — Segoe UI, Roboto and Arial do not carry it. `⤵` (U+2935) is also
+  rare, so the span carries a symbol-font fallback chain. Check a candidate glyph by
+  measuring it against an undefined codepoint: real glyph 6px, tofu 13.22px.
 - **No interactivity.** Prompts are not tappable. Checking off, timers, numbers, calendar
   and celebration all run through the existing habit row untouched.
 - **New table only, no `ALTER` on `habits`.** `CREATE TABLE IF NOT EXISTS` in
