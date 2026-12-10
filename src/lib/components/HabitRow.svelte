@@ -416,14 +416,15 @@
   .prompt {
     font-size: 11px;
     line-height: 1.35;
-    color: #6c7086;
+    /* 6.73:1 on the card; the old #6c7086 was 3.07:1, under the 4.5:1 floor for 11px */
+    color: #a6adc8;
     overflow-wrap: anywhere;
   }
 
-  /* The kind owns the gap between the two words; dimming it keeps the trigger
-     text the thing you read at a glance. */
+  /* Carries the meaning ("After I" / "If"), so it leads: 10.36:1, the brightest thing
+     on the line. The old #585b70 was 2.24:1 and read as invisible. */
   .prompt-kind {
-    color: #585b70;
+    color: #cdd6f4;
     font-weight: 600;
   }
 

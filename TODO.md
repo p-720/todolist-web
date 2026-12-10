@@ -596,8 +596,10 @@ interactivity, the habit works exactly as usual.
   ("After I I …"), a pearl keeps it ("If I read …").
 - **The rest is verbatim.** "Before 19:00" is part of the string — no time column, no
   deadline, no expiry, no dimming.
-- **Two kinds, two looks.** `kind` also picks the styling (anchor = quiet italic, pearl =
-  accent text with a left rule). Nothing reads it for logic.
+- **Two kinds, two looks.** `kind` also picks the styling (anchor = italic, pearl = mauve
+  with a left rule). Nothing reads it for logic. Both pass 4.5:1 on the card: prefix 10.36:1,
+  anchor 6.73:1, pearl 7.37:1. The first cut had the prefix at 2.24:1 and the anchor at
+  3.07:1, which is invisible at 11px.
 - **An arrow ties the prompts to the squares.** Inline `⤵` at the end of each prompt line —
   same line as the text, pointing down at the squares. Inline, not a gutter or an overlay:
   both of those cost the day circles width (13px of gutter is ~2px off every circle) and an
