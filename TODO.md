@@ -573,32 +573,35 @@ Make the recorded session duration come from one guarded, server-clocked calcula
 
 ---
 
-# Feature: habit prompts — anchors and pearls (2026-12-09)
+# Feature: habit prompts — anchor, pearl, while (2026-12-09)
 
 ## Goal
 
-A habit can carry any number of optional prompts, shown as text under it. Two kinds, two
-styles: an **anchor** ("After I …") and a **pearl** ("If … → …"). No tabs, no
-interactivity, the habit works exactly as usual.
+A habit can carry any number of optional prompts, shown as text under it. Three kinds,
+three styles: an **anchor** ("After I …"), a **pearl** ("If …") and a **while** ("While …",
+the meantime habit). No tabs, no interactivity, the habit works exactly as usual.
 
 ```
 5 min high-intensity bike        (habit, unchanged)
   ├─ anchor  After I open my laptop
+  ├─ while   While I cook dinner
   └─ pearl   If I read a negative comment → 5 min intense bike, before 19:00
 ```
 
 ## Decisions (settled)
 
 - **The kind supplies the glue, the user supplies the trigger.** The editor's
-  dropdown is the whole "kind": `After I` or `If`. Type "open my laptop" and the row
+  dropdown is the whole "kind": `After I`, `If` or `While`. Type "open my laptop" and the row
   prints "After I open my laptop"; type the whole sentence and it is kept as typed
   rather than reading "If If I …". An anchor typed with a leading "I" loses it
   ("After I I …"), a pearl keeps it ("If I read …").
 - **The rest is verbatim.** "Before 19:00" is part of the string — no time column, no
   deadline, no expiry, no dimming.
-- **Two kinds, two looks.** `kind` also picks the styling (anchor = italic, pearl = mauve
-  with a left rule). Nothing reads it for logic. Both pass 4.5:1 on the card: prefix 10.36:1,
-  anchor 6.73:1, pearl 7.37:1. The first cut had the prefix at 2.24:1 and the anchor at
+- **Three kinds, three looks.** `kind` also picks the styling: anchor = italic grey, pearl =
+  mauve with a solid left rule, while = teal with a dashed one (a stretch of time you are
+  already inside, not a moment you pass through — so it borrows neither hue). Nothing reads
+  `kind` for logic. All pass 4.5:1 on the card: prefix 10.36:1, anchor 6.73:1, pearl
+  7.37:1, while 10.06:1. The first cut had the prefix at 2.24:1 and the anchor at
   3.07:1, which is invisible at 11px.
 - **An arrow ties the prompts to the squares.** Inline `⤵` at the end of each prompt line —
   same line as the text, pointing down at the squares. Inline, not a gutter or an overlay:
@@ -643,9 +646,9 @@ interactivity, the habit works exactly as usual.
 
 ### 3. UI
 
-- [x] `HabitRow`: prompt lines under the description — anchor as quiet italic, pearl in
-      its own style (accent tint or left rule). Not buttons. Lines print `If` / `After I`
-      from the kind, and the squares row gets the `↳` connector.
+- [x] `HabitRow`: prompt lines under the description — italic grey (anchor), mauve with a
+      solid left rule (pearl), teal with a dashed one (while). Not buttons. Each line prints
+      its kind's glue and ends with the `⤵` connector.
 - [x] `AddHabitDialog`: repeatable prompt rows — kind toggle, one text field, remove
       inline.
 - [x] 390px check: prompts must not push the day circles out of reach or collide with the
@@ -653,8 +656,8 @@ interactivity, the habit works exactly as usual.
 
 ### 4. Tests
 
-- [x] Playwright: create a habit with an anchor and a pearl, reload, both render as typed
-      (`tests/habit-prompts.spec.js`).
+- [x] Playwright: create a habit with an anchor, a pearl and a while, reload, all three
+      render as typed (`tests/habit-prompts.spec.js`).
 - [x] Playwright: editing rewrites a prompt, clearing a row deletes it, and a habit with
       prompts still checks off.
 

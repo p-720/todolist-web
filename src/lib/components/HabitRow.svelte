@@ -232,8 +232,9 @@
   // whole sentence anyway keeps it as typed rather than reading "If If I …".
   function promptParts(prompt) {
     const text = (prompt.text || '').trim();
-    if (/^(if|when|after)\b/i.test(text)) return { prefix: '', text };
+    if (/^(if|when|while|after)\b/i.test(text)) return { prefix: '', text };
     if (prompt.kind === 'pearl') return { prefix: 'If', text };
+    if (prompt.kind === 'while') return { prefix: 'While', text };
     // "I open my laptop" would otherwise print "After I I open my laptop"
     return { prefix: 'After I', text: text.replace(/^i\s+/i, '') };
   }
@@ -435,6 +436,14 @@
   .prompt-pearl {
     color: #cba6f7;
     border-left: 2px solid #6c4f86;
+    padding-left: 7px;
+  }
+
+  /* "While" is neither a moment you pass through nor an irritant: it is a stretch of time
+     you are already inside, so it gets its own hue rather than borrowing either. */
+  .prompt-while {
+    color: #94e2d5;
+    border-left: 2px dashed #4a7d78;
     padding-left: 7px;
   }
 

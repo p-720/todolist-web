@@ -679,7 +679,10 @@ export function getHabitPrompts(userId, habitIds) {
 // would renumber them and any future per-prompt history would lose its anchor.
 export function saveHabitPrompts(userId, habitId, prompts) {
 	const db = getDb();
-	const kind = (k) => (k === "pearl" ? "pearl" : "anchor");
+	// closed set: anything unknown becomes an anchor rather than reaching the UI as a kind
+	// no stylesheet knows about
+	const KINDS = new Set(["anchor", "pearl", "while"]);
+	const kind = (k) => (KINDS.has(k) ? k : "anchor");
 	const clean = (prompts || [])
 		.map((p, i) => ({
 			id: Number.isInteger(p?.id) ? p.id : null,

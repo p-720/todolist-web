@@ -124,11 +124,16 @@
         <select bind:value={prompt.kind} aria-label="Prompt kind">
           <option value="anchor">After I</option>
           <option value="pearl">If</option>
+          <option value="while">While</option>
         </select>
         <input
           type="text"
           bind:value={prompt.text}
-          placeholder={prompt.kind === 'pearl' ? 'I read a negative comment' : 'open my laptop'}
+          placeholder={prompt.kind === 'pearl'
+            ? 'I read a negative comment'
+            : prompt.kind === 'while'
+              ? 'I cook dinner'
+              : 'open my laptop'}
           aria-label="Prompt text"
         />
         <button type="button" class="prompt-remove" on:click={() => removePrompt(i)} aria-label="Remove prompt">×</button>

@@ -81,6 +81,10 @@ test.describe("habit prompts", () => {
 		// typed without its glue on purpose: the row supplies "After I" itself
 		await page.getByRole("textbox", { name: "Prompt text" }).nth(1).fill("open my laptop");
 
+		await page.getByRole("button", { name: "Add prompt" }).click();
+		await page.getByRole("combobox", { name: "Prompt kind" }).nth(2).selectOption("while");
+		await page.getByRole("textbox", { name: "Prompt text" }).nth(2).fill("I cook dinner");
+
 		await page.getByRole("button", { name: "Add", exact: true }).click();
 
 		const row = page.locator(".habit-row", { hasText: name });
@@ -89,8 +93,9 @@ test.describe("habit prompts", () => {
 			"If I read a negative comment → 5 min intense bike (before 19:00)",
 		);
 		await expect(row.locator(".prompt-anchor")).toContainText("After I open my laptop");
+		await expect(row.locator(".prompt-while")).toContainText("While I cook dinner");
 		// the connector that ties the prompts to the day squares
-		await expect(row.locator(".prompt-arrow")).toHaveCount(2);
+		await expect(row.locator(".prompt-arrow")).toHaveCount(3);
 		await expect(row.locator(".prompt-arrow").first()).toHaveText("⤵");
 
 		// Both live in the DB, not just the optimistic row.
@@ -100,6 +105,7 @@ test.describe("habit prompts", () => {
 			"If I read a negative comment → 5 min intense bike (before 19:00)",
 		);
 		await expect(after.locator(".prompt-anchor")).toContainText("After I open my laptop");
+		await expect(after.locator(".prompt-while")).toContainText("While I cook dinner");
 	});
 
 	test("editing rewrites a prompt and drops one that is cleared", async ({ page }) => {
