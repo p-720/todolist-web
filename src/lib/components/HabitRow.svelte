@@ -226,6 +226,17 @@
   }
 
   $: playLabel = isActiveRow ? '⏹' : '▶';
+
+  // The glue belongs to the kind, not to what the user typed: the box takes
+  // "open my laptop" and this prints "After I open my laptop". Anyone who types the
+  // whole sentence anyway keeps it as typed rather than reading "If If I …".
+  function promptParts(prompt) {
+    const text = (prompt.text || '').trim();
+    if (/^(if|when|after)\b/i.test(text)) return { prefix: '', text };
+    if (prompt.kind === 'pearl') return { prefix: 'If', text };
+    // "I open my laptop" would otherwise print "After I I open my laptop"
+    return { prefix: 'After I', text: text.replace(/^i\s+/i, '') };
+  }
 </script>
 
 <div class={rowClass}>
@@ -238,11 +249,12 @@
   {#if habit.prompts?.length}
     <ul class="prompts">
       {#each habit.prompts as prompt (prompt.id)}
-        <li class="prompt prompt-{prompt.kind}">{prompt.text}</li>
+        {@const parts = promptParts(prompt)}
+        <li class="prompt prompt-{prompt.kind}">{#if parts.prefix}<span class="prompt-kind">{parts.prefix}</span>{' '}{/if}{parts.text}</li>
       {/each}
     </ul>
   {/if}
-  <div class="circles-row">
+  <div class="circles-row" class:has-prompts={habit.prompts?.length}>
     {#each circles as circle (circle.date)}
       <button
         class="circle {circle.state ? 'circle-' + circle.state : ''} {circle.isToday ? 'circle-today' : ''} {circle.pop ? 'circle-pop-' + circle.pop : ''}"
@@ -408,6 +420,13 @@
     overflow-wrap: anywhere;
   }
 
+  /* The kind owns the gap between the two words; dimming it keeps the trigger
+     text the thing you read at a glance. */
+  .prompt-kind {
+    color: #585b70;
+    font-weight: 600;
+  }
+
   .prompt-anchor {
     font-style: italic;
   }
@@ -416,6 +435,25 @@
     color: #cba6f7;
     border-left: 2px solid #6c4f86;
     padding-left: 7px;
+  }
+
+  /* The connector: the prompts above are the trigger, the squares below are where
+     it lands. Absolutely positioned on the card's own padding — padding-left here
+     would shave ~2px off every day circle, and those are the taps. */
+  .circles-row.has-prompts {
+    position: relative;
+  }
+
+  .circles-row.has-prompts::before {
+    content: "↳";
+    position: absolute;
+    left: -7px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 12px;
+    line-height: 1;
+    color: #7f849c;
+    pointer-events: none;
   }
 
   .circle {

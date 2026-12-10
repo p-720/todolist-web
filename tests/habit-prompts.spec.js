@@ -78,15 +78,19 @@ test.describe("habit prompts", () => {
 
 		await page.getByRole("button", { name: "Add prompt" }).click();
 		await page.getByRole("combobox", { name: "Prompt kind" }).nth(1).selectOption("anchor");
-		await page.getByRole("textbox", { name: "Prompt text" }).nth(1).fill("After I open my laptop");
+		// typed without its glue on purpose: the row supplies "After I" itself
+		await page.getByRole("textbox", { name: "Prompt text" }).nth(1).fill("open my laptop");
 
 		await page.getByRole("button", { name: "Add", exact: true }).click();
 
 		const row = page.locator(".habit-row", { hasText: name });
+		// the pearl was typed with its own "If", so it must not read "If If …"
 		await expect(row.locator(".prompt-pearl")).toHaveText(
 			"If I read a negative comment → 5 min intense bike (before 19:00)",
 		);
 		await expect(row.locator(".prompt-anchor")).toHaveText("After I open my laptop");
+		// the connector that ties the prompts to the day squares
+		await expect(row.locator(".circles-row.has-prompts")).toHaveCount(1);
 
 		// Both live in the DB, not just the optimistic row.
 		await page.reload();
@@ -115,6 +119,7 @@ test.describe("habit prompts", () => {
 			}),
 		});
 		expect(created.ok).toBeTruthy();
+		const { id: createdId } = await created.json();
 		await page.reload();
 
 		const row = page.locator(".habit-row", { hasText: name });
@@ -128,6 +133,24 @@ test.describe("habit prompts", () => {
 
 		await expect(row.locator(".prompt-pearl")).toHaveText("If the demo goes badly");
 		await expect(row.locator(".prompt-anchor")).toHaveCount(0);
+
+		// "I" typed in front of the trigger still reads as "After I …", not "After I I …"
+		await fetch(`${BASE_URL}/api/habits/${createdId}`, {
+			method: "PUT",
+			headers: {
+				"Content-Type": "application/json",
+				Cookie: `pomo_token=${await mintToken()}`,
+			},
+			body: JSON.stringify({
+				description: name,
+				habitType: "boolean",
+				prompts: [{ kind: "anchor", text: "I close my laptop" }],
+			}),
+		});
+		await page.reload();
+		await expect(page.locator(".habit-row", { hasText: name }).locator(".prompt-anchor")).toHaveText(
+			"After I close my laptop",
+		);
 	});
 
 	test("the habit still checks off with prompts attached", async ({ page }) => {

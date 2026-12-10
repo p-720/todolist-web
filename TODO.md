@@ -589,11 +589,20 @@ interactivity, the habit works exactly as usual.
 
 ## Decisions (settled)
 
-- **Text, verbatim.** The prompt is one string the user types, printed as typed. "Before
-  19:00" is part of that string — no time column, no deadline, no expiry, no dimming.
-  Same for the "After I" / "If" glue: the user writes the sentence, the app renders it.
-- **Two kinds for styling only.** `kind` picks the look (anchor = quiet ghost text,
-  pearl = the styled one). Nothing reads it for logic.
+- **The kind supplies the glue, the user supplies the trigger.** The editor's
+  dropdown is the whole "kind": `After I` or `If`. Type "open my laptop" and the row
+  prints "After I open my laptop"; type the whole sentence and it is kept as typed
+  rather than reading "If If I …". An anchor typed with a leading "I" loses it
+  ("After I I …"), a pearl keeps it ("If I read …").
+- **The rest is verbatim.** "Before 19:00" is part of the string — no time column, no
+  deadline, no expiry, no dimming.
+- **Two kinds, two looks.** `kind` also picks the styling (anchor = quiet italic, pearl =
+  accent text with a left rule). Nothing reads it for logic.
+- **An arrow ties the prompts to the squares.** The prompts are the trigger; the day
+  squares are where it lands, so the squares row is prefixed with a `↳`. It is absolutely
+  positioned on the card's own padding, not in a padding-left gutter: 13px of gutter costs
+  ~2px off every day circle, and those are the taps. Measured at 390px: 45.7px circles with
+  and without prompts.
 - **No interactivity.** Prompts are not tappable. Checking off, timers, numbers, calendar
   and celebration all run through the existing habit row untouched.
 - **New table only, no `ALTER` on `habits`.** `CREATE TABLE IF NOT EXISTS` in
@@ -628,8 +637,9 @@ interactivity, the habit works exactly as usual.
 
 ### 3. UI
 
-- [x] `HabitRow`: prompt lines under the description — anchor as quiet ghost text, pearl
-      in its own style (accent tint or left rule). Not buttons.
+- [x] `HabitRow`: prompt lines under the description — anchor as quiet italic, pearl in
+      its own style (accent tint or left rule). Not buttons. Lines print `If` / `After I`
+      from the kind, and the squares row gets the `↳` connector.
 - [x] `AddHabitDialog`: repeatable prompt rows — kind toggle, one text field, remove
       inline.
 - [x] 390px check: prompts must not push the day circles out of reach or collide with the
@@ -654,8 +664,16 @@ interactivity, the habit works exactly as usual.
   `DELETE` habit → 0 orphan prompts.
 - **UI.** `npm run build` clean. `tests/habit-prompts.spec.js` 3/3 at 390×844 (the FAB is
   the only "Add habit" at that width, and that is the viewport where prompts could crowd
-  the day circles). `tests/celebration.spec.js` 1/1 and `tests/workouts.spec.js` **46/46**
-  against the same DB copy, confirming the `initSchema`/`habits` changes broke nothing.
+  the day circles). The spec types one trigger with its glue and one without, so both the
+  "If I read …" pass-through and the "After I" injection are covered.
+  `tests/celebration.spec.js` 1/1 and `tests/workouts.spec.js` **46/46** against the same DB
+  copy, confirming the `initSchema`/`habits` changes broke nothing.
+- **Live, on the box, in two passes.** The first deploy shipped a stale `build/` (rebuilt
+  from `main` for the A/B check above) and the `habit_prompts` table was absent — the
+  post-deploy probe caught it, the bundle was rebuilt from the branch and redeployed. Final
+  state: 63 habits / 890 sessions / 1692 sets unchanged, every active habit answering with
+  `prompts`, and a real user had already added a pearl ("Have a negative spiral" on
+  "1 Chess puzzle") before the day was out.
 
 ## Risks
 
