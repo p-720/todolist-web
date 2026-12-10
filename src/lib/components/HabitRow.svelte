@@ -235,6 +235,13 @@
     <button class="edit-btn" on:click={() => onEdit?.(habit)} aria-label="Edit habit">✏️</button>
     <button class="edit-btn delete-btn" on:click={() => onArchive?.(habit)} aria-label="Delete habit">🗑</button>
   </div>
+  {#if habit.prompts?.length}
+    <ul class="prompts">
+      {#each habit.prompts as prompt (prompt.id)}
+        <li class="prompt prompt-{prompt.kind}">{prompt.text}</li>
+      {/each}
+    </ul>
+  {/if}
   <div class="circles-row">
     {#each circles as circle (circle.date)}
       <button
@@ -380,6 +387,35 @@
     gap: 4px;
     min-width: 0;
     overflow: hidden;
+  }
+
+  /* Prompts sit between the name and the week so the trigger reads before the
+     days. Two looks, because the two kinds are different things: an anchor is a
+     moment that already happens, a pearl is an irritant the day throws at you. */
+  .prompts {
+    list-style: none;
+    margin: -4px 0 8px;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .prompt {
+    font-size: 11px;
+    line-height: 1.35;
+    color: #6c7086;
+    overflow-wrap: anywhere;
+  }
+
+  .prompt-anchor {
+    font-style: italic;
+  }
+
+  .prompt-pearl {
+    color: #cba6f7;
+    border-left: 2px solid #6c4f86;
+    padding-left: 7px;
   }
 
   .circle {

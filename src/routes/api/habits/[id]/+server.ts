@@ -11,8 +11,16 @@ export const PUT = (async ({ request, params }) => {
 	const user = await requireUser(request);
 	const id = Number(params.id);
 	const body = await request.json();
-	const { description, habitType, minValue, groupId } = body;
-	updateHabit(id, user.id, description, habitType, minValue, groupId ?? null);
+	const { description, habitType, minValue, groupId, prompts } = body;
+	updateHabit(
+		id,
+		user.id,
+		description,
+		habitType,
+		minValue,
+		groupId ?? null,
+		Array.isArray(prompts) ? prompts : null,
+	);
 	return json({ success: true });
 }) satisfies RequestHandler;
 

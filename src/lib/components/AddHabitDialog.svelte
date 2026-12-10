@@ -12,6 +12,19 @@
   let minValue = editingHabit?.min_value?.toString() || '';
   let groupId = editingHabit?.group_id || '';
   let groups = [];
+  let prompts = (editingHabit?.prompts || []).map((p) => ({
+    id: p.id ?? null,
+    kind: p.kind === 'pearl' ? 'pearl' : 'anchor',
+    text: p.text || '',
+  }));
+
+  function addPrompt() {
+    prompts = [...prompts, { id: null, kind: 'anchor', text: '' }];
+  }
+
+  function removePrompt(i) {
+    prompts = prompts.filter((_, idx) => idx !== i);
+  }
 
   onMount(async () => {
     window._dialogCount = (window._dialogCount || 0) + 1;
@@ -44,6 +57,11 @@
       habitType,
       minValue: minValue ? Number(minValue) : null,
       groupId: groupId ? Number(groupId) : null,
+      // empty rows are dropped here rather than server-side: typing then clearing a
+      // row is an ordinary way to change your mind, not a prompt to store
+      prompts: prompts
+        .filter((p) => p.text.trim())
+        .map((p) => ({ id: p.id, kind: p.kind, text: p.text.trim() })),
     };
 
     const url = editingHabit ? `${base}/api/habits/${editingHabit.id}` : `${base}/api/habits`;
@@ -96,6 +114,29 @@
     </select>
   </label>
 
+  <div class="prompts">
+    <div class="prompts-head">
+      <span>Prompts</span>
+      <span class="optional">optional</span>
+    </div>
+    {#each prompts as prompt, i}
+      <div class="prompt-row">
+        <select bind:value={prompt.kind} aria-label="Prompt kind">
+          <option value="anchor">After I</option>
+          <option value="pearl">If</option>
+        </select>
+        <input
+          type="text"
+          bind:value={prompt.text}
+          placeholder={prompt.kind === 'pearl' ? 'I read a negative comment' : 'open my laptop'}
+          aria-label="Prompt text"
+        />
+        <button type="button" class="prompt-remove" on:click={() => removePrompt(i)} aria-label="Remove prompt">×</button>
+      </div>
+    {/each}
+    <button type="button" class="add-prompt" on:click={addPrompt}>+ Add prompt</button>
+  </div>
+
   <div class="actions">
     <button class="cancel-btn" on:click={() => dispatch('close')}>Cancel</button>
     <button class="submit-btn" on:click={submit}>{editingHabit ? 'Save' : 'Add'}</button>
@@ -126,6 +167,10 @@
     padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
     z-index: 201;
     pointer-events: auto;
+    /* the sheet is fixed-position with no scroll of its own, so a few prompts on a
+       390px phone would push the Add button past the keyboard */
+    max-height: 88vh;
+    overflow-y: auto;
   }
 
   h2 {
@@ -153,6 +198,74 @@
   input:focus, select:focus {
     outline: none;
     border-color: #b4befe;
+  }
+
+  .prompts {
+    margin-bottom: 12px;
+  }
+
+  .prompts-head {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    font-size: 13px;
+    color: #cdd6f4;
+    margin-bottom: 6px;
+  }
+
+  .optional {
+    font-size: 11px;
+    color: #6c7086;
+  }
+
+  .prompt-row {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+
+  .prompt-row select {
+    flex: 0 0 84px;
+    padding: 8px 6px;
+    font-size: 13px;
+  }
+
+  .prompt-row input {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 10px;
+    font-size: 13px;
+  }
+
+  .prompt-remove {
+    flex: 0 0 auto;
+    background: transparent;
+    border: none;
+    color: #6c7086;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 4px;
+  }
+
+  .prompt-remove:hover {
+    color: #f38ba8;
+  }
+
+  .add-prompt {
+    background: transparent;
+    border: 1px dashed #454a60;
+    border-radius: 8px;
+    color: #a6adc8;
+    font-size: 12px;
+    padding: 7px 10px;
+    cursor: pointer;
+    width: 100%;
+  }
+
+  .add-prompt:hover {
+    border-color: #b4befe;
+    color: #b4befe;
   }
 
   .actions {

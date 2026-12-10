@@ -99,6 +99,21 @@ function initSchema(db) {
     -- no run_key index here: a DB that predates the column fails this CREATE,
     -- and initSchema runs before migrateSessionRunKey adds it
 
+    CREATE TABLE IF NOT EXISTS habit_prompts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      habit_id INTEGER NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'anchor',
+      text TEXT NOT NULL,
+      order_index INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (habit_id) REFERENCES habits(id) ON DELETE CASCADE
+      -- NOTE the cascade is inert: getDb never sets pragma foreign_keys, so
+      -- deleteHabit drops prompts itself
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_habit_prompts_habit ON habit_prompts(habit_id);
+
     CREATE TABLE IF NOT EXISTS notes (
       user_id INTEGER NOT NULL,
       date TEXT NOT NULL,
@@ -600,6 +615,10 @@ export function getHabitsTree(userId) {
 			"SELECT * FROM habits WHERE user_id = ? AND archived_at IS NULL ORDER BY group_id, order_index ASC",
 		)
 		.all(userId);
+	const prompts = getHabitPrompts(
+		userId,
+		habits.map((h) => h.id),
+	);
 
 	const groupMap = new Map();
 	for (const g of groups) {
@@ -608,7 +627,7 @@ export function getHabitsTree(userId) {
 	for (const h of habits) {
 		const g = groupMap.get(h.group_id);
 		if (g) {
-			g.habits.push(h);
+			g.habits.push({ ...h, prompts: prompts.get(h.id) ?? [] });
 		}
 	}
 	return Array.from(groupMap.values());
@@ -616,7 +635,7 @@ export function getHabitsTree(userId) {
 
 export function getArchivedHabits(userId) {
 	const db = getDb();
-	return db
+	const habits = db
 		.prepare(`
 			SELECT h.*, g.name as group_name
 			FROM habits h
@@ -625,9 +644,88 @@ export function getArchivedHabits(userId) {
 			ORDER BY h.archived_at DESC
 		`)
 		.all(userId);
+	const prompts = getHabitPrompts(
+		userId,
+		habits.map((h) => h.id),
+	);
+	return habits.map((h) => ({ ...h, prompts: prompts.get(h.id) ?? [] }));
 }
 
-export function addHabit(userId, description, habitType, minValue, groupId) {
+// One query for every habit on screen; the habits page is the hot path and a
+// per-habit lookup here would be a query per row.
+export function getHabitPrompts(userId, habitIds) {
+	const map = new Map();
+	if (!habitIds.length) return map;
+	const rows = getDb()
+		.prepare(
+			`SELECT id, habit_id, kind, text, order_index FROM habit_prompts
+			 WHERE user_id = ? AND habit_id IN (${habitIds.map(() => "?").join(",")})
+			 ORDER BY order_index ASC, id ASC`,
+		)
+		.all(userId, ...habitIds);
+	for (const r of rows) {
+		if (!map.has(r.habit_id)) map.set(r.habit_id, []);
+		map.get(r.habit_id).push({
+			id: r.id,
+			kind: r.kind,
+			text: r.text,
+			orderIndex: r.order_index,
+		});
+	}
+	return map;
+}
+
+// Upsert by id, so a prompt keeps its identity across edits. Delete-all/reinsert
+// would renumber them and any future per-prompt history would lose its anchor.
+export function saveHabitPrompts(userId, habitId, prompts) {
+	const db = getDb();
+	const kind = (k) => (k === "pearl" ? "pearl" : "anchor");
+	const clean = (prompts || [])
+		.map((p, i) => ({
+			id: Number.isInteger(p?.id) ? p.id : null,
+			kind: kind(p?.kind),
+			text: String(p?.text ?? "").trim(),
+			orderIndex: i,
+		}))
+		.filter((p) => p.text.length > 0);
+
+	const run = db.transaction(() => {
+		const keep = [];
+		for (const p of clean) {
+			if (p.id != null) {
+				const res = db
+					.prepare(
+						"UPDATE habit_prompts SET kind = ?, text = ?, order_index = ? WHERE id = ? AND habit_id = ? AND user_id = ?",
+					)
+					.run(p.kind, p.text, p.orderIndex, p.id, habitId, userId);
+				if (res.changes > 0) {
+					keep.push(p.id);
+					continue;
+				}
+				// id from another habit or another user: fall through and insert a fresh row
+			}
+			const created = db
+				.prepare(
+					"INSERT INTO habit_prompts (user_id, habit_id, kind, text, order_index, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+				)
+				.run(userId, habitId, p.kind, p.text, p.orderIndex, new Date().toISOString());
+			keep.push(created.lastInsertRowid);
+		}
+
+		const existing = db
+			.prepare("SELECT id FROM habit_prompts WHERE habit_id = ? AND user_id = ?")
+			.all(habitId, userId);
+		const keepSet = new Set(keep);
+		for (const row of existing) {
+			if (!keepSet.has(row.id)) {
+				db.prepare("DELETE FROM habit_prompts WHERE id = ? AND user_id = ?").run(row.id, userId);
+			}
+		}
+	});
+	run();
+}
+
+export function addHabit(userId, description, habitType, minValue, groupId, prompts = null) {
 	const db = getDb();
 	let gid = null;
 	if (groupId != null && getGroup(groupId, userId)) gid = groupId;
@@ -636,15 +734,20 @@ export function addHabit(userId, description, habitType, minValue, groupId) {
 		.prepare("SELECT MAX(order_index) as max FROM habits WHERE user_id = ? AND group_id = ?")
 		.get(userId, gid);
 	const orderIndex = (maxOrder?.max ?? -1) + 1;
-	const result = db
-		.prepare(
-			"INSERT INTO habits (user_id, description, order_index, habit_type, min_value, group_id) VALUES (?, ?, ?, ?, ?, ?)",
-		)
-		.run(userId, description, orderIndex, habitType, minValue, gid);
-	return result.lastInsertRowid;
+	const insert = db.transaction(() => {
+		const result = db
+			.prepare(
+				"INSERT INTO habits (user_id, description, order_index, habit_type, min_value, group_id) VALUES (?, ?, ?, ?, ?, ?)",
+			)
+			.run(userId, description, orderIndex, habitType, minValue, gid);
+		// same transaction as the habit: a half-saved recipe is worse than no habit
+		if (prompts?.length) saveHabitPrompts(userId, result.lastInsertRowid, prompts);
+		return result.lastInsertRowid;
+	});
+	return insert();
 }
 
-export function updateHabit(id, userId, description, habitType, minValue, groupId) {
+export function updateHabit(id, userId, description, habitType, minValue, groupId, prompts = null) {
 	const db = getDb();
 	const existing = getHabit(id, userId);
 	if (!existing) return;
@@ -669,6 +772,9 @@ export function updateHabit(id, userId, description, habitType, minValue, groupI
 			"UPDATE habits SET description = ?, habit_type = ?, min_value = ? WHERE id = ? AND user_id = ?",
 		).run(description, habitType, minValue, id, userId);
 	}
+
+	// null means "the caller didn't send prompts" — an empty array means "remove them all"
+	if (prompts !== null) saveHabitPrompts(userId, id, prompts);
 }
 
 export function updateHabitOrder(id, userId, groupId, orderIndex) {
@@ -684,6 +790,10 @@ export function updateHabitOrder(id, userId, groupId, orderIndex) {
 
 export function deleteHabit(id, userId) {
 	const db = getDb();
+	// prompts are dropped here because the table's ON DELETE CASCADE never fires
+	// (no pragma foreign_keys) — sessions already leak the same way, which is older
+	// than this change and left alone
+	db.prepare("DELETE FROM habit_prompts WHERE habit_id = ? AND user_id = ?").run(id, userId);
 	db.prepare("DELETE FROM habits WHERE id = ? AND user_id = ?").run(id, userId);
 }
 

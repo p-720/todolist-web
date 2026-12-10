@@ -20,7 +20,7 @@ export async function GET({ url, request }) {
 export async function POST({ request }) {
 	const user = await requireUser(request);
 	const body = await request.json();
-	const { description, habitType, minValue, groupId } = body;
+	const { description, habitType, minValue, groupId, prompts } = body;
 	if (!description?.trim()) {
 		return json({ error: "Description required" }, { status: 400 });
 	}
@@ -30,6 +30,7 @@ export async function POST({ request }) {
 		habitType ?? "timer",
 		minValue ?? null,
 		groupId ?? null,
+		Array.isArray(prompts) ? prompts : null,
 	);
 	return json({ id });
 }

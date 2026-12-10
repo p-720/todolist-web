@@ -573,6 +573,98 @@ Make the recorded session duration come from one guarded, server-clocked calcula
 
 ---
 
+# Feature: habit prompts — anchors and pearls (2026-12-09)
+
+## Goal
+
+A habit can carry any number of optional prompts, shown as text under it. Two kinds, two
+styles: an **anchor** ("After I …") and a **pearl** ("If … → …"). No tabs, no
+interactivity, the habit works exactly as usual.
+
+```
+5 min high-intensity bike        (habit, unchanged)
+  ├─ anchor  After I open my laptop
+  └─ pearl   If I read a negative comment → 5 min intense bike, before 19:00
+```
+
+## Decisions (settled)
+
+- **Text, verbatim.** The prompt is one string the user types, printed as typed. "Before
+  19:00" is part of that string — no time column, no deadline, no expiry, no dimming.
+  Same for the "After I" / "If" glue: the user writes the sentence, the app renders it.
+- **Two kinds for styling only.** `kind` picks the look (anchor = quiet ghost text,
+  pearl = the styled one). Nothing reads it for logic.
+- **No interactivity.** Prompts are not tappable. Checking off, timers, numbers, calendar
+  and celebration all run through the existing habit row untouched.
+- **New table only, no `ALTER` on `habits`.** `CREATE TABLE IF NOT EXISTS` in
+  `initSchema`, which runs on every `getDb()` (`db.ts:29-36`), so a fresh DB and the live
+  DB converge. Existing habits/sessions/groups/workouts/goals are untouched.
+- **Optional and silent when absent.** A habit with no prompts renders exactly as today.
+- **Edited in `AddHabitDialog`**, which already serves create and edit via `editingHabit`.
+  The row only displays them.
+- **Saves are upsert-by-id** (update by id, insert new, delete omitted), inside one
+  transaction. Prompt ids stay stable.
+
+## Tasks
+
+### 1. Schema and db helpers
+
+- [x] `habit_prompts` in `initSchema`: `id, user_id, habit_id, kind, text, order_index,
+      created_at`, `FOREIGN KEY (habit_id) REFERENCES habits(id) ON DELETE CASCADE`, plus
+      `idx_habit_prompts_habit`.
+- [x] `getHabitPrompts(userId, habitIds)` — one batched `IN (…)` query returning a Map,
+      the shape `bestRepsBuckets` already uses; no per-habit query.
+- [x] `saveHabitPrompts(userId, habitId, prompts)` — one transaction: update by id, insert
+      new, delete omitted. Whitelists `kind`, trims text, drops empty rows.
+
+### 2. API
+
+- [x] `getHabitsTree` and `getArchivedHabits` attach `prompts: []` per habit from the
+      batched map — the existing groups → habits tree shape stays identical.
+- [x] `POST /api/habits` accepts an optional `prompts` array, saved in the same
+      transaction as the habit.
+- [x] `PUT /api/habits/[id]` accepts an optional `prompts` array, applied via
+      `saveHabitPrompts`.
+
+### 3. UI
+
+- [x] `HabitRow`: prompt lines under the description — anchor as quiet ghost text, pearl
+      in its own style (accent tint or left rule). Not buttons.
+- [x] `AddHabitDialog`: repeatable prompt rows — kind toggle, one text field, remove
+      inline.
+- [x] 390px check: prompts must not push the day circles out of reach or collide with the
+      bottom nav / FAB.
+
+### 4. Tests
+
+- [x] Playwright: create a habit with an anchor and a pearl, reload, both render as typed
+      (`tests/habit-prompts.spec.js`).
+- [x] Playwright: editing rewrites a prompt, clearing a row deletes it, and a habit with
+      prompts still checks off.
+
+## Verified
+
+- **Legacy DB, additive only.** The box's own DB (1 habit, no `habit_prompts`) was
+  snapshotted into a scratch prod server. `habit_prompts` appeared on the first request's
+  `getDb()`; the pre-existing habit row was byte-identical afterwards.
+- **API lifecycle, by curl against that copy.** `POST /api/habits` with 2 prompts → both
+  stored; `PUT` retitling the pearl and omitting the anchor → prompt id 1 kept, id 2
+  deleted, order renumbered; `PUT` with no `prompts` key → prompts untouched (old clients);
+  a foreign prompt id (99999) → inserted fresh instead of stealing another habit's row;
+  `DELETE` habit → 0 orphan prompts.
+- **UI.** `npm run build` clean. `tests/habit-prompts.spec.js` 3/3 at 390×844 (the FAB is
+  the only "Add habit" at that width, and that is the viewport where prompts could crowd
+  the day circles). `tests/celebration.spec.js` 1/1 and `tests/workouts.spec.js` **46/46**
+  against the same DB copy, confirming the `initSchema`/`habits` changes broke nothing.
+
+## Risks
+
+- `getHabitsTree` groups habits by `group_id`; prompts arrive as a separate map keyed by
+  habit id, so adding them cannot reorder or reshape the tree.
+- A DB that predates the table gets it on first boot `initSchema`; code that never reads
+  `habit_prompts` is unaffected by its presence.
+
+---
 # Feature: per-exercise volume on the day card (2026-12-09)
 
 ## Goal
