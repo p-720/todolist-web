@@ -125,6 +125,11 @@ function handleMessage(msg, { remote = false } = {}) {
 		case "goals:update":
 			window.dispatchEvent(new CustomEvent("sync:goals"));
 			break;
+		case "focus:update":
+			// Same remote flag as workouts: the tab that made the change already has
+			// the row it wrote and must not refetch over it.
+			window.dispatchEvent(new CustomEvent("sync:focus", { detail: { remote } }));
+			break;
 		case "workouts:update":
 			// Detail is workout-only: every other feature still receives exactly what it
 			// used to, which is what keeps habits and goals unaffected by this rule.

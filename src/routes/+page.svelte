@@ -18,6 +18,7 @@
   import QuoteBanner from '$lib/components/QuoteBanner.svelte';
   import GoalsMini from '$lib/components/GoalsMini.svelte';
   import WorkoutView from '$lib/components/WorkoutView.svelte';
+  import FocusMapView from '$lib/components/FocusMapView.svelte';
   import RestTimerCard from '$lib/components/RestTimerCard.svelte';
   import { configureRest, restActive, restProgress } from '$lib/stores/rest.js';
   import { loadCelebration } from '$lib/stores/celebration.js';
@@ -34,7 +35,16 @@
   let editingGoal = null;
   let goalsBadge = 0;
 
-  $: pageTitle = activeTab === 'goals' ? 'Goals' : activeTab === 'stats' ? 'Statistics' : activeTab === 'workouts' ? 'Workout' : 'Today';
+  $: pageTitle =
+    activeTab === 'goals'
+      ? 'Goals'
+      : activeTab === 'stats'
+        ? 'Statistics'
+        : activeTab === 'workouts'
+          ? 'Workout'
+          : activeTab === 'focus'
+            ? 'Focus Map'
+            : 'Today';
   $: todayLabel = dayjs().format('dddd, D MMMM');
 
   function getWeekRange() {
@@ -210,7 +220,7 @@
         <p class="page-eyebrow">{todayLabel}</p>
         <h1>{pageTitle}</h1>
       </div>
-      {#if activeTab !== 'stats' && activeTab !== 'workouts'}
+      {#if activeTab !== 'stats' && activeTab !== 'workouts' && activeTab !== 'focus'}
         <button class="page-action" on:click={openAdd}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
             <path d="M12 5v14M5 12h14"></path>
@@ -228,6 +238,8 @@
       <div class="workout-scroll">
         <WorkoutView />
       </div>
+    {:else if activeTab === 'focus'}
+      <FocusMapView />
     {:else}
       <StatsView on:editnote={(e) => openNoteEditor(e.detail.date)} />
     {/if}

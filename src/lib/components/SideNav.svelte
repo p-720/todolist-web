@@ -58,6 +58,14 @@
       <span>Workout</span>
     </button>
 
+    <button class="side-link" class:active={activeTab === 'focus'} on:click={() => activeTab = 'focus'}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"></path>
+        <path d="M18 16l.9 2.1L21 19l-2.1.9L18 22l-.9-2.1L15 19l2.1-.9z"></path>
+      </svg>
+      <span>Focus Map</span>
+    </button>
+
     <button class="side-link" class:active={activeTab === 'stats'} on:click={() => activeTab = 'stats'}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M18 20V10"></path>

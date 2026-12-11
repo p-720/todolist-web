@@ -107,6 +107,10 @@ LIBS=$(cat ~/.local/share/pomotasker/pwlibs) LD_LIBRARY_PATH="$LIBS/lib" PLAYWRI
 
 ### Notes
 - Uses system `playwright` (nix store), not `playwright-cli` or npm `@playwright/test`
+- `node tests/focus-map.test.mjs` checks the Focus Map geometry, quadrant sorting
+  and spark bank without a browser or DB. `tests/focus-map.spec.js` mints the same
+  `pomo_token` as `workouts.spec.js` (no password needed) and creates/deletes a
+  scratch aspiration, so it leaves the real map alone.
 - Dev server runs on `http://localhost:5173/pomotask` (SvelteKit base path)
 - The dev server also serves the app websocket (`/pomotask/ws`, wired in
   `vite.config.ts`), so WS-dependent features can be tested in dev just like

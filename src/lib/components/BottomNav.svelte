@@ -62,6 +62,18 @@
 
   <button
     class="nav-item"
+    class:active={activeTab === 'focus'}
+    on:click={() => setTab('focus')}
+  >
+    <svg class="nav-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"></path>
+      <path d="M18 16l.9 2.1L21 19l-2.1.9L18 22l-.9-2.1L15 19l2.1-.9z"></path>
+    </svg>
+    <span class="nav-label">Focus</span>
+  </button>
+
+  <button
+    class="nav-item"
     class:active={activeTab === 'stats'}
     on:click={() => setTab('stats')}
   >

@@ -6,6 +6,7 @@ import {
 	WORKOUT_SOURCE_INDEXES,
 	WORKOUT_TABLES,
 } from "./workout-ddl.js";
+import { FOCUS_MAP_INDEXES, FOCUS_MAP_TABLES } from "./focus-map-ddl.js";
 
 const dbPath = path.join(process.cwd(), "data", "pomotasker.db");
 let db;
@@ -32,6 +33,7 @@ export function getDb() {
 		migrateAuth(db);
 		migrateCalendarAuth(db);
 		migrateWorkouts(db);
+		migrateFocusMap(db);
 		migrateSessionRunKey(db);
 	}
 	return db;
@@ -494,6 +496,14 @@ function migrateWorkouts(db_) {
 	}
 	db_.exec(WORKOUT_INDEXES);
 	db_.exec(WORKOUT_SOURCE_INDEXES);
+}
+
+// --- Focus Map (idempotent, runs every boot) --------------------------------
+// Same reasoning as migrateWorkouts: create-if-missing, never marker-gated,
+// because existing prod DBs already sit past the one-shot schema_version gate.
+function migrateFocusMap(db_) {
+	db_.exec(FOCUS_MAP_TABLES);
+	db_.exec(FOCUS_MAP_INDEXES);
 }
 
 // --- Groups ---
