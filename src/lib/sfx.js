@@ -21,6 +21,9 @@ const RAMP = RAMP_MS / 1000;
 const HZ = [660, 880, 1100];
 const PEAK = 0.16; // roughly the old 0.08 doubled; still a polite sine, not a siren
 
+// Exported so the chime budget is asserted against the real number instead of a copy.
+export const REST_BEEP_PEAK = PEAK;
+
 // vibrate() wants on/off pairs, so the buzz is literally the same three beats.
 const PATTERN_MS = [PULSE_MS, GAP_MS, PULSE_MS, GAP_MS, PULSE_MS];
 
@@ -107,9 +110,16 @@ const REST_GUARD_MS = 1500;
 // The rest triple beep is the other thing that makes noise on this page, and it lands
 // from a timer, not a gesture — whoever hears it has just finished a set.
 const CHIMES = {
-	1: { notes: [[G5, 0]], length: 0.22 },
-	2: { notes: [[E5, 0], [G5, 0.12], [C6, 0.24]], length: 0.3 },
-	3: { notes: [[C5, 0], [E5, 0.1], [G5, 0.2], [A5, 0.3], [C6, 0.4]], length: 0.36 },
+	// Bookkeeping only: a past-day cell filled in. `booleanTier` sends backfill here on
+	// purpose, so this one is SHORT and quiet — it is not the everyday sound.
+	1: { notes: [[G5, 0], [C6, 0.16]], length: 0.3, peak: 0.11 },
+	// The everyday sound: every yes/no check made today that is not a streak, a week, a
+	// milestone or the last habit of the day. It used to be three short notes at 0.12 /
+	// 0.34 s, which read as a UI tick next to the five-note streak chime — so the habit
+	// sounded *less* rewarded in its first week than in its second. Now it is a proper
+	// bell: a low C5 for body, a 0.5 s tail, and the peak stays under the rest beep.
+	2: { notes: [[C5, 0], [G5, 0.1], [C6, 0.22]], length: 0.5, peak: 0.13 },
+	3: { notes: [[C5, 0], [E5, 0.1], [G5, 0.2], [A5, 0.3], [C6, 0.4]], length: 0.55 },
 	4: { notes: [[C5, 0], [E5, 0], [G5, 0], [A5, 0.14], [C6, 0.28]], length: 1.1 },
 };
 
@@ -119,7 +129,7 @@ function nowMs() {
 	return typeof performance !== "undefined" ? performance.now() : Date.now();
 }
 
-function note(ac, hz, at, duration) {
+function note(ac, hz, at, duration, peak = CHIME_PEAK) {
 	const osc = ac.createOscillator();
 	osc.type = "sine";
 	osc.frequency.value = hz;
@@ -134,7 +144,7 @@ function note(ac, hz, at, duration) {
 
 	const gain = ac.createGain();
 	gain.gain.setValueAtTime(0, at);
-	gain.gain.linearRampToValueAtTime(CHIME_PEAK, at + CHIME_RAMP);
+	gain.gain.linearRampToValueAtTime(peak, at + CHIME_RAMP);
 	// Exponential decay is the part that sounds like a struck bell; a linear one sounds
 	// like a key being released.
 	gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
@@ -147,6 +157,18 @@ function note(ac, hz, at, duration) {
 	sub.start(at);
 	osc.stop(at + duration);
 	sub.stop(at + duration);
+}
+
+// Exported for tests: the chime shapes are pure data, and "tier 1 is not a single thin
+// note" is worth pinning without an AudioContext.
+export function notesFor(tier) {
+	return (CHIMES[tier] || CHIMES[1]).notes;
+}
+
+// Same reason: the envelope of the most-heard chime is testable data.
+export function chimeSpec(tier) {
+	const spec = CHIMES[tier] || CHIMES[1];
+	return { notes: spec.notes, length: spec.length, peak: spec.peak ?? CHIME_PEAK };
 }
 
 // Returns whether it actually played, so the caller (and a browser check) can tell a
@@ -162,7 +184,7 @@ export function chime(tier) {
 	try {
 		const start = ac.currentTime + 0.02;
 		for (const [hz, offset] of spec.notes) {
-			note(ac, hz, start + offset, spec.length);
+			note(ac, hz, start + offset, spec.length, spec.peak ?? CHIME_PEAK);
 		}
 	} catch {
 		return false;

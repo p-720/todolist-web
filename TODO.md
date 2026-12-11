@@ -905,6 +905,24 @@ so the cache cannot go stale within a session.
   malformed) and `401` unauthenticated.
 
 
+## Chime rework, 2026-12-10 (user: "yes/no habits should always have a good ding")
+
+An ordinary yes/no check sounded thin next to a streak, so the habit felt *less* rewarded in
+its first week than its second. Two wrong assumptions were spent before the real one:
+
+- **Tier 1 is not the everyday sound.** `booleanTier` sends every today-check to **tier 2**;
+  tier 1 is reachable only by backfilling a past day (deliberately — bookkeeping is not an
+  achievement). Reworking tier 1 first changed nothing audible.
+- **The fix belongs in tier 2.** It was three short notes at 0.12 / 0.34 s. It is now a C5 +
+  G5 + C6 bell, 0.5 s tail, peak 0.13 — loudest *combined* peak 0.159, still under the 0.16
+  rest beep, which is the budget the file already claimed. Tier 1 went back to a short quiet
+  ack (0.3 s, peak 0.11).
+- **Escalation is by notes and length, never by volume**: lengths are now 0.3 / 0.5 / 0.55 /
+  1.1, note counts 2 / 3 / 5 / 5.
+- `tests/sfx-chime.test.mjs` derives the tier from `tierFor()` instead of assuming it, sums
+  the real decay envelope so overlapping partials are counted, and asserts the budget for the
+  ordinary tiers. Tier 4's chord peaks at 0.36 by design and predates this.
+
 ## Not doing
 
 - Android parity (separate repo, later).

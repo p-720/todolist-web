@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { tierFor, isRaise } from "../src/lib/celebration/tier.js";
+import { notesFor } from "../src/lib/sfx.js";
 
 // `streak` is the streak INCLUDING the check being celebrated, which is what
 // the caller bumps optimistically before calling. `allTimeBest`/`last14` are
@@ -32,15 +33,19 @@ function tim(seconds, context = {}) {
 	});
 }
 
-test("boolean: first check and backfill stay at the floor", () => {
-	assert.deepEqual(bool({}, { streak: 1 }), { tier: 1, kind: "check" });
-	assert.deepEqual(bool({}, { streak: 0 }), { tier: 1, kind: "check" });
-	assert.deepEqual(bool({}, { streak: undefined }), { tier: 1, kind: "check" });
+test("boolean: a check made today always sounds, backfill stays at the floor", () => {
+	// A streak under 2 used to land on tier 1, the thinnest chime in the app — at exactly
+	// the moment a brand-new habit needs the most encouragement.
+	assert.deepEqual(bool({}, { streak: 1 }), { tier: 2, kind: "check" });
+	assert.deepEqual(bool({}, { streak: 0 }), { tier: 2, kind: "check" });
+	assert.deepEqual(bool({}, { streak: undefined }), { tier: 2, kind: "check" });
 	// backfill: whole screen must not be taken over by a cell filled for Tuesday
 	assert.deepEqual(
 		bool({ isToday: false }, { streak: 30, weekComplete: true, incompleteAfter: 0 }),
 		{ tier: 1, kind: "check" },
 	);
+	// ...and a backfilled fresh habit is still the floor, not the new default
+	assert.deepEqual(bool({ isToday: false }, { streak: 1 }), { tier: 1, kind: "check" });
 });
 
 test("boolean: streak bands 2-6 / 7-29 / >=30", () => {
@@ -164,6 +169,23 @@ test("always a usable answer, and inputs are not mutated", () => {
 		tierFor({ habit: {}, context: {}, change: {} }),
 		{ tier: 1, kind: "check" },
 	);
+});
+
+test("chimes: every tier is a bell, and the ladder never inverts", () => {
+	// The floor was a single tone, which reads as a UI tick rather than a reward. Pin the
+	// shape here so it cannot quietly regress while the notes themselves stay tunable.
+	for (const tier of [1, 2, 3, 4]) {
+		assert.ok(notesFor(tier).length >= 2, `tier ${tier} must not be a single note`);
+	}
+	// more celebration must not mean fewer notes
+	for (const tier of [2, 3, 4]) {
+		assert.ok(
+			notesFor(tier).length >= notesFor(tier - 1).length,
+			`tier ${tier} has fewer notes than tier ${tier - 1}`,
+		);
+	}
+	// unknown tier falls back to the floor instead of throwing
+	assert.deepEqual(notesFor(99), notesFor(1));
 });
 
 test("isRaise: only a higher number counts", () => {

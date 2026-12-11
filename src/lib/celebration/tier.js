@@ -53,8 +53,11 @@ function booleanTier(context, change) {
 	}
 
 	if (streak >= 7) return { tier: 3, kind: "check" };
-	if (streak >= 2) return { tier: 2, kind: "check" };
-	return { tier: 1, kind: "check" };
+	// A yes/no check made today is never the floor. The floor's thin single note landed
+	// hardest on a brand-new habit — streak under 2 is when encouragement matters most,
+	// so a fresh habit sounded *less* rewarded than a week-old one. Backfill above keeps
+	// tier 1 for the same reason it always did: bookkeeping is not an achievement.
+	return { tier: 2, kind: "check" };
 }
 
 function historyTier(value, context, minDelta) {
