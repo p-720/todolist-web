@@ -364,12 +364,13 @@
   .habit-desc {
     font-size: 13px;
     font-weight: 600;
+    line-height: 1.35;
     color: #e0e2e8;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     min-width: 0;
     flex: 1;
+    /* Titles are user text and the row is narrow on a phone, so a long one takes a
+       second line rather than disappearing behind an ellipsis. */
+    overflow-wrap: break-word;
   }
 
   .edit-btn {
