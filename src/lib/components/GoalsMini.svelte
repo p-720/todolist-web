@@ -116,14 +116,19 @@
       display: flex;
       align-items: baseline;
       justify-content: space-between;
-      gap: 12px;
+      gap: 10px;
     }
 
     .mini-title {
       min-width: 0;
+      /* The due text on the right eats ~60px, so a long goal title wrapped on one
+         line only had room for an ellipsis. Two lines instead of a cut-off title. */
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
       overflow: hidden;
       text-overflow: ellipsis;
-      white-space: nowrap;
+      line-height: 1.35;
       color: #cdd6f4;
       font-size: 12px;
       font-weight: 600;
