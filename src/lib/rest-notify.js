@@ -2,6 +2,7 @@
 // that store holds no window/navigator at all so the one countdown works under SSR, and a
 // notification needs a browser permission state a countdown has no business owning.
 import { base } from "$app/paths";
+import { restNativeAvailable } from "./rest-native.js";
 
 const TITLE = "Break over";
 // One tag for every break: the next one replaces this notification instead of stacking a
@@ -21,6 +22,10 @@ export function configureRestNotify(on) {
  * and the beep and the buzz have already run by the time this is called.
  */
 export function notifyRestEnd(label) {
+	// The Android build alerts itself, properly: the app's foreground service has been
+	// counting this break since it was armed and raises the notification, the sound and the
+	// buzz with the screen off. Doing it again here would be a double alert for one break.
+	if (restNativeAvailable()) return;
 	// The honest limit, here rather than in the copy: only JavaScript still running can raise a
 	// web notification — an open or backgrounded tab yes, one the OS killed no. That is not
 	// fixable from here; it needs the countdown itself to move into the worker.

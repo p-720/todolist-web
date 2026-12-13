@@ -573,7 +573,9 @@
   // Every path that learns the settings (first load, a save, another device's write) hands
   // them over the same way, so an expiry can never read one path's older copy of a switch.
   function syncRestSettings() {
-    configureRest({ duration: settings.restSeconds, sound: settings.restSound, vibrate: settings.restVibrate });
+    // `notify` goes to the store as well as to the notifier: it is the switch for the
+    // Android app's native break countdown too, and one switch should mean one behaviour.
+    configureRest({ duration: settings.restSeconds, sound: settings.restSound, vibrate: settings.restVibrate, notify: settings.restNotify });
     configureRestNotify(settings.restNotify);
   }
 

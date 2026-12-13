@@ -123,3 +123,17 @@ The Android app is a SEPARATE native Kotlin project at `/mnt/new/todolist-androi
 (package `com.pomotasker.phone`, okhttp-based, talks to this app's API/WS).
 This repo is the web server / PWA only — there is NO Capacitor here.
 
+**Build it with the zenmaps dev shell** — there is no Android SDK or JDK on the PATH in a
+normal shell, and the SDK lives only in the nix store:
+
+```bash
+cd /mnt/new/todolist-android
+nix develop /mnt/md127/zenmaps -c ./gradlew assembleDebug   # /mnt/new/zenmaps no longer exists
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+`/mnt/new/todolist-android/AGENTS.md` has the full recipe: `local.properties` is required,
+the HyperOS/Android-16 quirks that make notification debugging lie to you, the `dumpsys`
+commands that actually answer the question, and why nothing here may write to the live
+server while testing timers.
+

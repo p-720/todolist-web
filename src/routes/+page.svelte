@@ -152,7 +152,11 @@
     // Registered here, not in the day view: the rest keeps counting when you leave the
     // Workout tab, and a hook owned by that view dies with it.
     configureRest({
-      onExpire: (_state, { sound, vibrate, label }) => {
+      onExpire: (_state, { sound, vibrate, label, native }) => {
+        // In the Android build the break was counted by the app's own service, which has
+        // already alerted (sound, buzz, tray notification) however long the app was hidden.
+        // Beeping on top of it would be two alarms for one break.
+        if (native) return;
         if (vibrate) buzz();
         if (sound) beep();
         // Not a flag from the store like the two above: that store only mirrors
@@ -178,9 +182,18 @@
       }
     });
 
+    // A nudge tapped on the Android break notification cannot reach this page, and its
+    // own countdown was frozen while the app was hidden — so on the way back the page
+    // asks the service what it is counting to and follows it. See $lib/rest-native.js.
+    const adopt = () => {
+      if (document.visibilityState === 'visible') adoptNativeRest();
+    };
+    document.addEventListener('visibilitychange', adopt);
+
     return () => {
       window.removeEventListener('sync:habits', onSync);
       window.removeEventListener('sync:sessions', onSync);
+      document.removeEventListener('visibilitychange', adopt);
     };
   });
 

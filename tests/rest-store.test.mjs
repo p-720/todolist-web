@@ -186,19 +186,21 @@ test("onExpire gets the state and the notification flags as they are now", () =>
 	// a zero-length rest expires on the spot, which keeps this synchronous
 	startRest(0);
 	assert.equal(seen.length, 1);
-	assert.deepEqual(seen[0], ["done", { sound: false, vibrate: true, seconds: 0 }]);
+	// `native` tells the caller whether the Android app already alerted this break; outside
+	// the app it is false and the page still owns the beep/buzz/notification.
+	assert.deepEqual(seen[0], ["done", { sound: false, vibrate: true, seconds: 0, native: false }]);
 
 	// the hook follows the settings, not the timer built back at the first start
 	configureRest({ vibrate: false });
 	startRest(0);
-	assert.deepEqual(seen.at(-1)[1], { sound: false, vibrate: false, seconds: 0 });
+	assert.deepEqual(seen.at(-1)[1], { sound: false, vibrate: false, seconds: 0, native: false });
 
 	configureRest({ onExpire: null });
 	startRest(0);
 	assert.equal(seen.length, 2, "a cleared hook stops being called");
 });
 
-test("importing and driving the store without window/navigator/document never touches them", async () => {
+test("importing and driving the store without navigator/document never touches them", async () => {
 	const touched = [];
 	const trap = (name) => new Proxy({}, { get: (_t, prop) => { touched.push(`${name}.${String(prop)}`); return undefined; } });
 	const keys = ["window", "navigator", "document"];
@@ -218,12 +220,56 @@ test("importing and driving the store without window/navigator/document never to
 		assert.equal(get(m.restState).status, "idle");
 		assert.equal(get(m.restActive), false);
 		assert.equal(get(m.restProgress), 0);
-		assert.deepEqual(touched, []);
+		// The store now probes one thing on the page: the Android app's `Pomo` bridge, so a
+		// break can be handed to the app's native countdown. That probe is the whole host
+		// surface — no navigator, no document, nothing else under window — and it is guarded
+		// by `typeof window`, so a real SSR build (where `window` does not exist at all) never
+		// evaluates it and still gets an untouched, working countdown.
+		assert.deepEqual([...new Set(touched)], ["window.Pomo"], `expected only the bridge probe, saw ${touched.join(", ")}`);
+		assert.deepEqual(touched.filter((t) => !t.startsWith("window.Pomo")), []);
+		assert.equal(m.restNativeAvailable?.(), undefined, "the store does not re-export the bridge");
 	} finally {
 		for (const [key, desc] of saved) {
 			if (desc) Object.defineProperty(globalThis, key, desc);
 			else delete globalThis[key];
 		}
+	}
+});
+
+test("a break is handed to the app's native countdown, and only while it should be", async () => {
+	const calls = [];
+	const send = (name) => (...args) => calls.push([name, ...args]);
+	const bridge = { restArm: send("arm"), restDisarm: send("disarm"), restNudge: send("nudge") };
+	const saved = Object.getOwnPropertyDescriptor(globalThis, "window");
+	try {
+		Object.defineProperty(globalThis, "window", { configurable: true, value: { Pomo: bridge } });
+		const m = await import(`../src/lib/stores/rest.js?native=${process.hrtime.bigint()}`);
+
+		// the break-end switch governs the native path too, so it has to be off by default
+		m.startRest(60, "Bench press");
+		assert.deepEqual(calls, [["disarm"]], "notify off by default announces nothing");
+		calls.length = 0;
+
+		m.configureRest({ notify: true, sound: false, vibrate: true });
+		m.startRest(60, " Bench press ");
+		assert.equal(calls.length, 1, "one arm per move, not one per repaint");
+		const [name, endsAt, label, sound, vibrate] = calls[0];
+		assert.equal(name, "arm");
+		assert.ok(endsAt > Date.now() + 55_000 && endsAt <= Date.now() + 61_000, `deadline ${endsAt - Date.now()}ms out`);
+		assert.equal(label, "Bench press");
+		assert.deepEqual([sound, vibrate], [false, true], "the user's own switches ride along");
+
+		m.nudgeRest(30);
+		assert.deepEqual(calls.slice(1).map((c) => c[0]), ["arm", "nudge"], "the page's ±30s reaches the phone");
+		assert.equal(calls.at(-1)[1], 30);
+
+		m.pauseRest();
+		m.resumeRest();
+		m.stopRest();
+		assert.equal(calls.at(-1)[0], "disarm", "a stopped break stops being counted natively");
+	} finally {
+		if (saved) Object.defineProperty(globalThis, "window", saved);
+		else delete globalThis.window;
 	}
 });
 
