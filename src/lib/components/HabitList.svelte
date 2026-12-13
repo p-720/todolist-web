@@ -7,6 +7,7 @@
   import { hideCompletedStore, weekDataStore } from '$lib/stores/timer.js';
   import { celebrationStore, setCelebrationSound } from '$lib/stores/celebration.js';
   import HabitRow from './HabitRow.svelte';
+  import { isNarrow } from '$lib/stores/viewport.js';
 
   export let groupsStore;
   export let onEdit = null;
@@ -315,23 +316,23 @@
     <div class="habit-list-header">
       {#if !showArchived}
         <div class="header-left">
-          <button class="add-group-btn" on:click={() => showNewGroupInput = true}>+ Group</button>
-          <button class="note-btn" on:click={() => onOpenNote?.()}>📝 Note</button>
+          <button class="add-group-btn" on:click={() => showNewGroupInput = true} aria-label="New group"><span class="chip-glyph">+</span><span class="chip-label">Group</span></button>
+          <button class="note-btn" on:click={() => onOpenNote?.()} aria-label="Add a note"><span class="chip-glyph">📝</span><span class="chip-label">Note</span></button>
         </div>
         <div class="header-toggles">
           <button class="archive-toggle sound-toggle" class:muted={!$celebrationStore.sound} on:click={() => setCelebrationSound(!$celebrationStore.sound)}
             aria-label={$celebrationStore.sound ? 'Mute check-off sounds' : 'Unmute check-off sounds'}>
-            {$celebrationStore.sound ? '🔔 Sound on' : '🔕 Sound off'}
+            <span class="chip-glyph">{$celebrationStore.sound ? '🔔' : '🔕'}</span><span class="chip-label">{$celebrationStore.sound ? 'Sound on' : 'Sound off'}</span>
           </button>
           <button class="hide-toggle" class:active={hideCompleted} on:click={toggleHideCompleted}
             aria-label={hideCompleted ? 'Show all' : 'Hide done'}>
-            {hideCompleted ? '👁️ Show all' : '🙈 Hide done'}
+            <span class="chip-glyph">{hideCompleted ? '👁️' : '🙈'}</span><span class="chip-label">{hideCompleted ? 'Show all' : 'Hide done'}</span>
           </button>
-          <button class="archive-toggle" on:click={toggleShowArchived}>
-            📁 Show archived
+          <button class="archive-toggle" on:click={toggleShowArchived} aria-label="Show archived">
+            <span class="chip-glyph">📁</span><span class="chip-label">Show archived</span>
           </button>
           <button class="archive-toggle signout-btn" on:click={signOut} aria-label="Sign out">
-            ⏻ Sign out
+            <span class="chip-glyph">⏻</span><span class="chip-label">Sign out</span>
           </button>
         </div>
       {:else}
@@ -449,6 +450,12 @@
         {/each}
       {/if}
     {/if}
+
+    {#if $isNarrow}
+      <div class="list-footer">
+        <slot name="footer" />
+      </div>
+    {/if}
   </div>
 </div>
 
@@ -459,27 +466,47 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    padding: 4px;
+    padding: 0;
   }
 
+  /* One row of icon chips on a phone: the same six actions, a third of the height. */
   .habit-list-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 0 4px 4px;
-    gap: 8px;
+    padding: 0 0 6px;
+    gap: 6px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .habit-list-header::-webkit-scrollbar {
+    display: none;
+  }
+
+  .chip-glyph {
+    line-height: 1;
+  }
+
+  /* The glyph carries the chip on a phone; the word is for the desktop rail. */
+  .chip-label {
+    display: none;
   }
 
   .header-left {
     display: flex;
     gap: 6px;
     align-items: center;
+    flex-shrink: 0;
   }
 
   .header-toggles {
     display: flex;
     gap: 6px;
     align-items: center;
+    flex-shrink: 0;
+    margin-left: auto;
   }
 
   .add-group-btn {
@@ -597,6 +624,17 @@
     flex: 1;
     overflow-y: auto;
     min-height: 0;
+    /* Trailing room so the last card clears the bottom bar instead of being sliced
+       in half by the scroll edge. */
+    padding-bottom: 12px;
+    overscroll-behavior: contain;
+  }
+
+  .list-footer {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 8px 2px 4px;
   }
 
   .empty-archive {
@@ -604,6 +642,17 @@
     color: #6c7086;
     font-size: 13px;
     padding: 24px 0;
+  }
+
+  @media (max-width: 899px) {
+    .add-group-btn,
+    .note-btn,
+    .hide-toggle,
+    .archive-toggle {
+      font-size: 13px;
+      padding: 6px 10px;
+      line-height: 1.3;
+    }
   }
 
   .archived-row {
@@ -873,10 +922,19 @@
       padding: 0;
     }
 
+    .chip-label {
+      display: inline;
+    }
+
+    .list-footer {
+      display: none;
+    }
+
     .habit-list-header {
       padding: 0 0 14px;
       gap: 14px;
       flex-wrap: wrap;
+      overflow-x: visible;
     }
 
     .header-left,
@@ -892,6 +950,9 @@
       padding: 8px 13px;
       border-radius: 9px;
       border-color: #2f3347;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
     }
 
     .signout-btn {

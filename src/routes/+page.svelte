@@ -228,6 +228,14 @@
   </aside>
 
   <div class="main-panel">
+    <!-- One strip instead of the rail's three stacked blocks; the rest of the rail
+         is phone-hidden, so the timer needs its own spot here. -->
+    {#if activeTab === 'main'}
+      <div class="mobile-timer">
+        <TimerBanner {habitsStore} />
+      </div>
+    {/if}
+
     <header class="page-head">
       <div class="page-head-copy">
         <p class="page-eyebrow">{todayLabel}</p>
@@ -244,7 +252,14 @@
     </header>
 
     {#if activeTab === 'main'}
-      <HabitList {groupsStore} onEdit={openEditDialog} onArchive={archiveHabit} onUnarchive={unarchiveHabit} onPermanentDelete={permanentlyDeleteHabit} onOpenNote={() => openNoteEditor()} />
+      <HabitList {groupsStore} onEdit={openEditDialog} onArchive={archiveHabit} onUnarchive={unarchiveHabit} onPermanentDelete={permanentlyDeleteHabit} onOpenNote={() => openNoteEditor()}>
+        <!-- On a phone this is the bottom of the list, not a rail: the quote and the
+             week line cost nothing until you scroll to them. -->
+        <svelte:fragment slot="footer">
+          <WeekSummary {habitsStore} />
+          <QuoteBanner />
+        </svelte:fragment>
+      </HabitList>
     {:else if activeTab === 'goals'}
       <GoalsView on:overdue={onGoalsOverdue} on:edit={(e) => openEditGoalDialog(e.detail.goal)} />
     {:else if activeTab === 'workouts'}
@@ -284,15 +299,70 @@
     height: 100vh;
     height: 100dvh;
     padding: 8px;
-    padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px) + 8px);
+    /* Exactly the bar's height: any extra leaves a strip of page colour under the
+       list that reads as a shelf edge rather than the end of the view. */
+    padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
     box-sizing: border-box;
     overflow: hidden;
     overflow-x: hidden;
     min-width: 0;
   }
 
-  .focus-rail {
+  /* Phone layout: the rail's three blocks (quote, timer, week) used to stack above the
+     list and eat a quarter of the screen before the first habit. The timer is the only
+     one worth that space, so it collapses to one strip and the other two move to the
+     end of the list. */
+  .mobile-timer {
+    flex-shrink: 0;
+    padding-bottom: 6px;
+  }
+
+  .mobile-timer :global(.timer-banner) {
     display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    margin: 0;
+    border-radius: 12px;
+  }
+
+  /* The running habit already shows as the highlighted row; repeating its name here
+     just wraps onto a second line on a narrow phone. */
+  .mobile-timer :global(.timer-habit) {
+    display: none;
+  }
+
+  .mobile-timer :global(.timer-display) {
+    flex: 1;
+    justify-content: flex-start;
+    padding: 0;
+    min-width: 0;
+  }
+
+  .mobile-timer :global(.timer-text) {
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mobile-timer :global(.timer-controls) {
+    margin: 0;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .mobile-timer :global(.mode-btn),
+  .mobile-timer :global(.notif-btn) {
+    padding: 4px 7px;
+    font-size: 11px;
+    line-height: 1.3;
+  }
+
+  .focus-rail {
+    /* Phone: nothing from the rail sits above the list any more. */
+    display: none;
     flex-direction: column;
     flex-shrink: 0;
     min-width: 0;
@@ -468,8 +538,12 @@
       align-items: flex-end;
       justify-content: space-between;
       gap: 16px;
-      padding: 2px 0 18px;
+      padding: 2px 0 12px;
       flex-shrink: 0;
+    }
+
+    .mobile-timer {
+      display: none;
     }
 
     .page-head-copy {
