@@ -12,9 +12,12 @@
   let minValue = editingHabit?.min_value?.toString() || '';
   let groupId = editingHabit?.group_id || '';
   let groups = [];
+  // The select only knows three kinds, and a kind it doesn't match renders blank, so an
+  // unknown one falls back to anchor rather than leaving the row with no wording.
+  const KINDS = new Set(['anchor', 'pearl', 'while']);
   let prompts = (editingHabit?.prompts || []).map((p) => ({
     id: p.id ?? null,
-    kind: p.kind === 'pearl' ? 'pearl' : 'anchor',
+    kind: KINDS.has(p.kind) ? p.kind : 'anchor',
     text: p.text || '',
   }));
 

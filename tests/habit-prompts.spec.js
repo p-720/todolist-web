@@ -160,6 +160,40 @@ test.describe("habit prompts", () => {
 		);
 	});
 
+	test("a while prompt opens its editor as while, not anchor", async ({ page }) => {
+		const name = `${MARKER} while`;
+		const created = await fetch(`${BASE_URL}/api/habits`, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				Cookie: `pomo_token=${await mintToken()}`,
+			},
+			body: JSON.stringify({
+				description: name,
+				habitType: "boolean",
+				prompts: [
+					{ kind: "while", text: "I cook dinner" },
+					{ kind: "pearl", text: "If I feel stuck" },
+				],
+			}),
+		});
+		expect(created.ok).toBeTruthy();
+		await page.reload();
+
+		const row = page.locator(".habit-row", { hasText: name });
+		await expect(row.locator(".prompt-while")).toContainText("While I cook dinner");
+		await row.getByRole("button", { name: "Edit habit" }).click();
+
+		// The sheet used to collapse every non-pearl kind to anchor, so opening an edit
+		// flipped a while to "After I" and saving made that stick.
+		await expect(page.getByRole("combobox", { name: "Prompt kind" }).first()).toHaveValue("while");
+		await expect(page.getByRole("combobox", { name: "Prompt kind" }).nth(1)).toHaveValue("pearl");
+		await page.getByRole("button", { name: "Save" }).click();
+
+		await expect(row.locator(".prompt-while")).toContainText("While I cook dinner");
+		await expect(row.locator(".prompt-anchor")).toHaveCount(0);
+	});
+
 	test("the habit still checks off with prompts attached", async ({ page }) => {
 		const name = `${MARKER} checkoff`;
 		await fetch(`${BASE_URL}/api/habits`, {
