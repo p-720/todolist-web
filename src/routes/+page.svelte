@@ -20,6 +20,7 @@
   import WorkoutView from '$lib/components/WorkoutView.svelte';
   import FocusMapView from '$lib/components/FocusMapView.svelte';
   import RestTimerCard from '$lib/components/RestTimerCard.svelte';
+  import { isNarrow } from '$lib/stores/viewport.js';
   import { configureRest, restActive, restProgress } from '$lib/stores/rest.js';
   import { loadCelebration } from '$lib/stores/celebration.js';
   import { beep, buzz } from '$lib/sfx.js';
@@ -222,14 +223,22 @@
     <div class="rail-block rail-goals">
       <GoalsMini onOpen={() => activeTab = 'goals'} />
     </div>
-    <div class="rail-block rail-quote">
-      <QuoteBanner />
-    </div>
+    {#if !$isNarrow}
+      <div class="rail-block rail-quote">
+        <QuoteBanner />
+      </div>
+    {/if}
   </aside>
 
   <div class="main-panel">
-    <!-- One strip instead of the rail's three stacked blocks; the rest of the rail
-         is phone-hidden, so the timer needs its own spot here. -->
+    <!-- Phone: the rail is hidden, so the quote and the timer move here — quote first,
+         because it is the one thing that must stay on screen whatever the list does. -->
+    {#if activeTab === 'main' && $isNarrow}
+      <div class="mobile-quote">
+        <QuoteBanner />
+      </div>
+    {/if}
+
     {#if activeTab === 'main'}
       <div class="mobile-timer">
         <TimerBanner {habitsStore} />
@@ -253,11 +262,8 @@
 
     {#if activeTab === 'main'}
       <HabitList {groupsStore} onEdit={openEditDialog} onArchive={archiveHabit} onUnarchive={unarchiveHabit} onPermanentDelete={permanentlyDeleteHabit} onOpenNote={() => openNoteEditor()}>
-        <!-- On a phone this is the bottom of the list, not a rail: the quote and the
-             week line cost nothing until you scroll to them. -->
         <svelte:fragment slot="footer">
           <WeekSummary {habitsStore} />
-          <QuoteBanner />
         </svelte:fragment>
       </HabitList>
     {:else if activeTab === 'goals'}
@@ -308,13 +314,37 @@
     min-width: 0;
   }
 
-  /* Phone layout: the rail's three blocks (quote, timer, week) used to stack above the
-     list and eat a quarter of the screen before the first habit. The timer is the only
-     one worth that space, so it collapses to one strip and the other two move to the
-     end of the list. */
+  /* Phone layout: the rail's blocks used to stack above the list and eat a quarter of
+     the screen before the first habit. The quote goes first and stays put (it is the
+     one that has to be readable), the timer collapses to a strip, the week line drops
+     to the end of the list. */
+  .mobile-quote {
+    flex-shrink: 0;
+  }
+
+  .mobile-quote :global(.quote-block) {
+    margin: 0;
+    padding: 5px 9px;
+    text-align: left;
+    border: none;
+    border-left: 2px solid #cba6f7;
+    border-radius: 6px;
+    background: #232636;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+
+  /* Two lines, hard stop: a rambling quote must not push the list off the screen. */
+  .mobile-quote :global(.quote-text) {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
   .mobile-timer {
     flex-shrink: 0;
-    padding-bottom: 6px;
+    padding: 6px 0;
   }
 
   .mobile-timer :global(.timer-banner) {
@@ -543,6 +573,10 @@
     }
 
     .mobile-timer {
+      display: none;
+    }
+
+    .mobile-quote {
       display: none;
     }
 
