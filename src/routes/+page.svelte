@@ -334,12 +334,9 @@
     line-height: 1.45;
   }
 
-  /* Two lines, hard stop: a rambling quote must not push the list off the screen. */
+  /* The whole quote, however long it runs: it is meant to be read, not teased. */
   .mobile-quote :global(.quote-text) {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    white-space: pre-line;
   }
 
   .mobile-timer {
