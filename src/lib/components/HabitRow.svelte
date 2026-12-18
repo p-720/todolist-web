@@ -294,17 +294,19 @@
 <div class={rowClass} on:contextmenu={handleRowContextMenu}>
   <div class="habit-header">
     <span class="habit-desc">{habit.description}</span>
-    {#if habit.habit_type === 'number' || habit.habit_type === 'timer'}
-      <button
-        class="edit-btn increment-btn"
-        on:click={(e) => addOne(e.currentTarget)}
-        aria-label={habit.habit_type === 'timer' ? 'Add 1 minute' : 'Add 1'}
-        title={habit.habit_type === 'timer' ? 'Add 1 minute' : 'Add 1'}
-      >+1</button>
-    {/if}
-    <button class="edit-btn" class:dimmed={otherTimerRunning} on:click={toggleTimerFromHeader} aria-label="Start/stop timer">{playLabel}</button>
-    <button class="edit-btn" on:click={() => onEdit?.(habit)} aria-label="Edit habit">✏️</button>
-    <button class="edit-btn delete-btn" on:click={() => onArchive?.(habit)} aria-label="Delete habit">🗑</button>
+    <div class="habit-actions">
+      {#if habit.habit_type === 'number' || habit.habit_type === 'timer'}
+        <button
+          class="edit-btn increment-btn"
+          on:click={(e) => addOne(e.currentTarget)}
+          aria-label={habit.habit_type === 'timer' ? 'Add 1 minute' : 'Add 1'}
+          title={habit.habit_type === 'timer' ? 'Add 1 minute' : 'Add 1'}
+        >+1</button>
+      {/if}
+      <button class="edit-btn" class:dimmed={otherTimerRunning} on:click={toggleTimerFromHeader} aria-label="Start/stop timer">{playLabel}</button>
+      <button class="edit-btn" on:click={() => onEdit?.(habit)} aria-label="Edit habit">✏️</button>
+      <button class="edit-btn delete-btn" on:click={() => onArchive?.(habit)} aria-label="Delete habit">🗑</button>
+    </div>
   </div>
   {#if habit.prompts?.length}
     <ul class="prompts">
@@ -423,6 +425,7 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
     margin-bottom: 8px;
   }
 
@@ -438,31 +441,48 @@
     overflow-wrap: break-word;
   }
 
+  .habit-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex: 0 0 auto;
+  }
+
   .edit-btn {
-    background: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
     border: none;
+    border-radius: 6px;
+    background: none;
     color: #6c7086;
-    font-size: 18px;
+    font-size: 17px;
+    line-height: 1;
     cursor: pointer;
-    padding: 4px 8px;
     flex: 0 0 auto;
   }
 
   .edit-btn:hover {
     color: #cdd6f4;
+    background: #363a4f;
   }
 
   .increment-btn {
+    width: auto;
+    min-width: 30px;
+    padding: 0 5px;
     color: #a6e3a1;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 700;
-    padding: 4px 6px;
+    font-variant-numeric: tabular-nums;
   }
 
   .increment-btn:hover {
     color: #a6e3a1;
     background: #363a4f;
-    border-radius: 6px;
   }
 
   .edit-btn.dimmed {
@@ -472,6 +492,7 @@
 
   .edit-btn.dimmed:hover {
     color: #6c7086;
+    background: none;
   }
 
   .circles-row {
@@ -654,14 +675,16 @@
     }
 
     .edit-btn {
+      width: 30px;
+      height: 30px;
       font-size: 18px;
-      padding: 5px 8px;
-      line-height: 1;
     }
 
     .increment-btn {
-      font-size: 14px;
-      padding: 5px 6px;
+      width: auto;
+      min-width: 32px;
+      padding: 0 6px;
+      font-size: 13px;
     }
 
     .circles-row {
