@@ -474,7 +474,7 @@ function migrateGroups(db) {
 	}
 
 	// Older DBs have no column placement; add it and spread the existing
-	// groups across the four desktop lanes so the first boot still reads as a
+	// groups across the five desktop lanes so the first boot still reads as a
 	// multi-column board instead of one tall first column.
 	const groupCols = db.prepare("PRAGMA table_info(groups)").all();
 	if (!groupCols.some((c) => c.name === "column_index")) {
@@ -491,7 +491,7 @@ function migrateGroups(db) {
 			for (const row of list) {
 				const key = hasUser ? row.user_id : 0;
 				const n = seen.get(key) ?? 0;
-				set.run(n % 4, row.id);
+				set.run(n % 5, row.id);
 				seen.set(key, n + 1);
 			}
 		})(rows);
@@ -581,7 +581,7 @@ export function updateGroupCollapsed(id, userId, collapsed) {
 
 export function updateGroupColumn(id, userId, columnIndex) {
 	const db = getDb();
-	const column = Math.max(0, Math.min(3, Math.floor(Number(columnIndex) || 0)));
+	const column = Math.max(0, Math.min(4, Math.floor(Number(columnIndex) || 0)));
 	db.prepare("UPDATE groups SET column_index = ? WHERE id = ? AND user_id = ?").run(
 		column,
 		id,

@@ -44,6 +44,21 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+    background: var(--c-panel, #1e1e2e);
+    border-color: var(--c-line2, #363a4f);
+    border-radius: 16px;
+    padding: 12px 14px;
+  }
+
+  .rail .rest-time {
+    color: var(--c-ink, #e6e9f5);
+  }
+
+  .rail .mini {
+    flex: 1;
+    background: var(--c-panel2, #2a2e3f);
+    border-color: var(--c-line, #363a4f);
+    color: var(--c-ink2, #cdd6f4);
   }
 
   .rest-bar {

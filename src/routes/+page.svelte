@@ -20,8 +20,9 @@
   import WorkoutView from '$lib/components/WorkoutView.svelte';
   import FocusMapView from '$lib/components/FocusMapView.svelte';
   import RestTimerCard from '$lib/components/RestTimerCard.svelte';
+  import { dayState } from '$lib/habit-state.js';
   import { isNarrow } from '$lib/stores/viewport.js';
-  import { configureRest, restActive, restProgress } from '$lib/stores/rest.js';
+  import { configureRest, restActive, restProgress, adoptNativeRest } from '$lib/stores/rest.js';
   import { loadCelebration } from '$lib/stores/celebration.js';
   import { beep, buzz } from '$lib/sfx.js';
   import { notifyRestEnd } from '$lib/rest-notify.js';
@@ -47,6 +48,24 @@
             ? 'Focus Map'
             : 'Today';
   $: todayLabel = dayjs().format('dddd, D MMMM');
+
+  function isoWeek(date = new Date()) {
+    const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+    const dayNum = d.getUTCDay() || 7;
+    d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+    const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+    return Math.ceil(((d - yearStart) / 86400000 + 1) / 7);
+  }
+
+  $: weekNumber = isoWeek();
+  $: todayKey = dayjs().format('YYYY-MM-DD');
+  $: todayRows = $weekDataStore.filter((r) => r.date === todayKey);
+  $: doneTotal = $habitsStore.length;
+  $: doneCount = $habitsStore.reduce((count, habit) => {
+    const rows = todayRows.filter((r) => r.habit_id === habit.id);
+    return count + (dayState(habit, rows).state === 'complete' ? 1 : 0);
+  }, 0);
+  $: donePct = doneTotal > 0 ? Math.round((doneCount / doneTotal) * 100) : 0;
 
   function getWeekRange() {
     const today = dayjs();
@@ -206,31 +225,7 @@
 <div class="app-container">
   <SideNav bind:activeTab {goalsBadge} />
 
-  <aside class="focus-rail" class:rail-hidden={activeTab !== 'main'}>
-    <div class="rail-block rail-focus">
-      <p class="rail-title">Focus</p>
-      <TimerBanner {habitsStore} />
-    </div>
-    {#if $restActive}
-      <div class="rail-block rail-rest">
-        <p class="rail-title">Rest</p>
-        <RestTimerCard variant="rail" progress={$restProgress} />
-      </div>
-    {/if}
-    <div class="rail-block rail-week">
-      <WeekSummary {habitsStore} />
-    </div>
-    <div class="rail-block rail-goals">
-      <GoalsMini onOpen={() => activeTab = 'goals'} />
-    </div>
-    {#if !$isNarrow}
-      <div class="rail-block rail-quote">
-        <QuoteBanner />
-      </div>
-    {/if}
-  </aside>
-
-  <div class="main-panel">
+  <div class="main-panel" class:today-scroll={activeTab === 'main'}>
     <!-- Phone: the rail is hidden, so the quote and the timer move here — quote first,
          because it is the one thing that must stay on screen whatever the list does. -->
     {#if activeTab === 'main' && $isNarrow}
@@ -239,7 +234,7 @@
       </div>
     {/if}
 
-    {#if activeTab === 'main'}
+    {#if activeTab === 'main' && $isNarrow}
       <div class="mobile-timer">
         <TimerBanner {habitsStore} />
       </div>
@@ -247,21 +242,49 @@
 
     <header class="page-head">
       <div class="page-head-copy">
-        <p class="page-eyebrow">{todayLabel}</p>
+        <p class="page-eyebrow">{todayLabel} <span>· Week {weekNumber}</span></p>
         <h1>{pageTitle}</h1>
       </div>
-      {#if activeTab !== 'stats' && activeTab !== 'workouts' && activeTab !== 'focus'}
-        <button class="page-action" on:click={openAdd}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
-            <path d="M12 5v14M5 12h14"></path>
-          </svg>
-          New {activeTab === 'goals' ? 'goal' : 'habit'}
-        </button>
-      {/if}
+      <div class="page-head-actions">
+        {#if activeTab === 'main' && doneTotal > 0}
+          <span class="done-pill" title={`${doneCount} of ${doneTotal} habits done today`}>
+            <span
+              class="done-ring"
+              style="background: conic-gradient(var(--c-mint, #a6e3a1) 0 {donePct}%, var(--c-line, #2a2f3f) {donePct}% 100%)"
+            ></span>
+            <span><b>{doneCount}</b> of {doneTotal} done</span>
+          </span>
+        {/if}
+        {#if activeTab !== 'stats' && activeTab !== 'workouts' && activeTab !== 'focus'}
+          <button class="page-action" on:click={openAdd}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14"></path>
+            </svg>
+            New {activeTab === 'goals' ? 'goal' : 'habit'}
+          </button>
+        {/if}
+      </div>
     </header>
 
+    {#if activeTab === 'main' && !$isNarrow}
+      <section class="summary" aria-label="Today at a glance">
+        <QuoteBanner />
+        <WeekSummary {habitsStore} />
+        <GoalsMini onOpen={() => activeTab = 'goals'} />
+        <TimerBanner {habitsStore} />
+      </section>
+    {/if}
+
     {#if activeTab === 'main'}
-      <HabitList {groupsStore} onEdit={openEditDialog} onArchive={archiveHabit} onUnarchive={unarchiveHabit} onPermanentDelete={permanentlyDeleteHabit} onOpenNote={() => openNoteEditor()}>
+      <HabitList
+        {groupsStore}
+        scroll={!$isNarrow}
+        onEdit={openEditDialog}
+        onArchive={archiveHabit}
+        onUnarchive={unarchiveHabit}
+        onPermanentDelete={permanentlyDeleteHabit}
+        onOpenNote={() => openNoteEditor()}
+      >
         <svelte:fragment slot="footer">
           <WeekSummary {habitsStore} />
         </svelte:fragment>
@@ -278,6 +301,12 @@
       <StatsView on:editnote={(e) => openNoteEditor(e.detail.date)} />
     {/if}
   </div>
+
+  {#if $restActive}
+    <aside class="rail-rest" aria-label="Rest timer">
+      <RestTimerCard variant="rail" progress={$restProgress} />
+    </aside>
+  {/if}
 
   <BottomNav bind:activeTab showFab={activeTab === 'main' || activeTab === 'goals'} {goalsBadge}>
     <svelte:fragment slot="fab">
@@ -314,10 +343,8 @@
     min-width: 0;
   }
 
-  /* Phone layout: the rail's blocks used to stack above the list and eat a quarter of
-     the screen before the first habit. The quote goes first and stays put (it is the
-     one that has to be readable), the timer collapses to a strip, the week line drops
-     to the end of the list. */
+  /* Phone layout: quote first so it stays readable, timer collapses to a strip,
+     week line drops to the end of the list. */
   .mobile-quote {
     flex-shrink: 0;
   }
@@ -327,14 +354,13 @@
     padding: 5px 9px;
     text-align: left;
     border: none;
-    border-left: 2px solid #cba6f7;
+    border-left: 2px solid var(--c-accent, #cba6f7);
     border-radius: 6px;
-    background: #232636;
+    background: var(--c-panel2, #232636);
     font-size: 12px;
     line-height: 1.45;
   }
 
-  /* The whole quote, however long it runs: it is meant to be read, not teased. */
   .mobile-quote :global(.quote-text) {
     white-space: pre-line;
   }
@@ -353,8 +379,7 @@
     border-radius: 12px;
   }
 
-  /* The running habit already shows as the highlighted row; repeating its name here
-     just wraps onto a second line on a narrow phone. */
+  .mobile-timer :global(.timer-label),
   .mobile-timer :global(.timer-habit) {
     display: none;
   }
@@ -376,6 +401,8 @@
 
   .mobile-timer :global(.timer-controls) {
     margin: 0;
+    padding: 0;
+    border: none;
     gap: 4px;
     flex-shrink: 0;
   }
@@ -385,29 +412,6 @@
     padding: 4px 7px;
     font-size: 11px;
     line-height: 1.3;
-  }
-
-  .focus-rail {
-    /* Phone: nothing from the rail sits above the list any more. */
-    display: none;
-    flex-direction: column;
-    flex-shrink: 0;
-    min-width: 0;
-  }
-
-  .rail-quote { order: 1; }
-  .rail-focus { order: 2; }
-  .rail-week { order: 3; }
-  .rail-goals { display: none; }
-
-  /* The sidebar only exists from 1360px up; below that the rest uses the sticky bar at
-     the bottom of the day view, so rendering both would show one countdown twice. */
-  .rail-rest {
-    display: none;
-  }
-
-  .rail-title {
-    display: none;
   }
 
   .main-panel {
@@ -425,8 +429,6 @@
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-    /* Clearance for the sticky rest bar, which otherwise sits on the last card once the
-       scroller reaches its end. */
     padding-bottom: 74px;
   }
 
@@ -434,130 +436,60 @@
     display: none;
   }
 
-  .rail-hidden {
+  .rail-rest {
     display: none;
+  }
+
+  @media (min-width: 1360px) {
+    .rail-rest {
+      display: block;
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      width: 300px;
+      z-index: 30;
+    }
   }
 
   @media (min-width: 900px) {
     .app-container {
       display: grid;
       grid-template-columns: 216px minmax(0, 1fr);
-      grid-template-rows: auto minmax(0, 1fr);
-      gap: 16px 20px;
+      grid-template-rows: minmax(0, 1fr);
+      gap: 20px;
       height: 100vh;
       height: 100dvh;
       width: 100%;
       max-width: none;
       margin: 0;
       padding: 20px 16px;
-      padding-bottom: 20px;
       overflow: hidden;
-    }
-
-    .rail-hidden {
-      display: grid;
     }
 
     :global(.side-nav) {
       grid-column: 1;
-      grid-row: 1 / -1;
-    }
-
-    .focus-rail {
-      grid-column: 2;
       grid-row: 1;
-      display: grid;
-      grid-template-columns: 1.05fr 0.95fr 1fr;
-      gap: 14px;
-      min-width: 0;
-      align-items: start;
-    }
-
-    .rail-block {
-      display: flex;
-      flex-direction: column;
-      min-width: 0;
-    }
-
-    .rail-goals {
-      display: none;
-    }
-
-    /* .rail-block re-declares display for 900px and up, so the hide has to live in the
-       same media query or it loses to source order and the countdown shows twice. */
-    .rail-rest {
-      display: none;
-    }
-
-    .rail-focus { order: 0; }
-    .rail-week { order: 0; }
-    .rail-quote { order: 0; }
-
-    .rail-focus :global(.timer-banner),
-    .rail-quote :global(.quote-block),
-    .rail-week :global(.week-card) {
-      box-sizing: border-box;
-    }
-
-    .rail-focus :global(.timer-banner) {
-      padding: 14px;
-    }
-
-    .rail-focus :global(.timer-big b) {
-      font-size: 24px;
-    }
-
-    .rail-focus :global(.timer-display) {
-      min-height: 44px;
-    }
-
-    .rail-focus :global(.timer-controls) {
-      margin-top: 12px;
-      gap: 6px;
-    }
-
-    .rail-focus :global(.mode-long) {
-      display: none;
-    }
-
-    .rail-focus :global(.mode-short) {
-      display: inline;
-    }
-
-    .rail-week :global(.week-card) {
-      padding: 14px;
-    }
-
-    .rail-week :global(.week-card-head) {
-      margin-bottom: 10px;
-    }
-
-    .rail-week :global(.week-metrics) {
-      margin-bottom: 12px;
-    }
-
-    .rail-week :global(.week-bars) {
-      height: 44px;
-    }
-
-    .rail-quote :global(.quote-block) {
-      padding: 14px 16px;
-      font-size: 13px;
-      line-height: 1.45;
-    }
-
-    .rail-quote :global(.quote-text) {
-      display: -webkit-box;
-      -webkit-line-clamp: 3;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
+      min-height: 0;
     }
 
     .main-panel {
       grid-column: 2;
-      grid-row: 2;
+      grid-row: 1;
       min-height: 0;
       overflow: hidden;
+    }
+
+    /* The Today header and summary band are in normal flow with the board: they scroll
+       away instead of staying pinned while only the habit list moves. */
+    .main-panel.today-scroll {
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding-right: 2px;
+    }
+
+    .mobile-timer,
+    .mobile-quote {
+      display: none;
     }
 
     .page-head {
@@ -565,16 +497,8 @@
       align-items: flex-end;
       justify-content: space-between;
       gap: 16px;
-      padding: 2px 0 12px;
+      padding: 2px 0 14px;
       flex-shrink: 0;
-    }
-
-    .mobile-timer {
-      display: none;
-    }
-
-    .mobile-quote {
-      display: none;
     }
 
     .page-head-copy {
@@ -582,31 +506,80 @@
     }
 
     .page-eyebrow {
-      font-size: 11px;
-      font-weight: 600;
-      letter-spacing: 0.12em;
+      font-size: 10.5px;
+      font-weight: 650;
+      letter-spacing: 0.13em;
       text-transform: uppercase;
-      color: #6c7086;
+      color: var(--c-muted, #737a90);
       margin-bottom: 6px;
     }
 
+    .page-eyebrow span {
+      color: var(--c-faint, #5f6579);
+      margin-left: 4px;
+    }
+
     .page-head h1 {
-      font-size: 28px;
-      line-height: 1.1;
-      font-weight: 700;
-      letter-spacing: -0.03em;
-      color: #e6e9f5;
+      font-family: 'IBM Plex Serif', Georgia, serif;
+      font-size: 37px;
+      line-height: 1;
+      font-weight: 600;
+      letter-spacing: -0.035em;
+      color: var(--c-ink, #e6e9f2);
+    }
+
+    .page-head-actions {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-shrink: 0;
+    }
+
+    .done-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11.5px;
+      font-weight: 560;
+      color: var(--c-ink2, #a7adc0);
+      white-space: nowrap;
+    }
+
+    .done-pill b {
+      font-family: 'IBM Plex Serif', Georgia, serif;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--c-mint, #a6e3a1);
+    }
+
+    .done-ring {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      display: inline-grid;
+      place-items: center;
+      flex: none;
+    }
+
+    .done-ring::after {
+      content: "";
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--c-bg, #11131a);
     }
 
     .page-action {
       display: flex;
       align-items: center;
       gap: 7px;
-      padding: 10px 16px;
+      height: 38px;
+      padding: 0 16px;
       border: none;
       border-radius: 10px;
-      background: #cba6f7;
-      color: #1e1e2e;
+      background: var(--c-accent, #cba6f7);
+      color: var(--c-accent-ink, #191622);
+      font-family: inherit;
       font-size: 12px;
       font-weight: 700;
       cursor: pointer;
@@ -616,7 +589,7 @@
     }
 
     .page-action:hover {
-      background: #dcc9fb;
+      background: color-mix(in srgb, var(--c-accent, #cba6f7) 82%, white 18%);
     }
 
     .page-action:active {
@@ -627,75 +600,37 @@
       width: 15px;
       height: 15px;
     }
+
+    .summary {
+      display: grid;
+      grid-template-columns: 1.02fr 1.12fr 0.92fr 1.2fr;
+      gap: 13px;
+      margin-bottom: 16px;
+      flex: none;
+    }
+
+    :global(.summary > *) {
+      min-width: 0;
+    }
+  }
+
+  @media (min-width: 900px) and (max-width: 1359px) {
+    .summary {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
 
   @media (min-width: 1360px) {
     .app-container {
-      grid-template-columns: 232px minmax(0, 1fr) 332px;
-      grid-template-rows: minmax(0, 1fr);
+      grid-template-columns: 232px minmax(0, 1fr);
       gap: 24px;
       padding: 22px 16px;
-    }
-
-    .focus-rail {
-      grid-column: 3;
-      grid-row: 1;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-      overflow-y: auto;
-      padding-right: 2px;
-    }
-
-    .rail-focus { order: 1; }
-    .rail-rest { display: block; order: 2; }
-    .rail-week { order: 3; }
-    .rail-goals { display: block; order: 4; }
-    .rail-quote { order: 5; margin-top: auto; }
-
-    .rail-title {
-      display: block;
-      font-size: 11px;
-      font-weight: 600;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-      color: #6c7086;
-      margin-bottom: 8px;
-      padding-left: 2px;
-    }
-
-    .rail-focus :global(.timer-banner),
-    .rail-quote :global(.quote-block),
-    .rail-week :global(.week-card) {
-      height: auto;
-    }
-
-    .rail-focus :global(.timer-banner) {
-      padding: 18px;
-    }
-
-    .rail-focus :global(.mode-long) {
-      display: inline;
-    }
-
-    .rail-focus :global(.mode-short) {
-      display: none;
-    }
-
-    .rail-quote :global(.quote-text) {
-      display: block;
-      overflow: visible;
-    }
-
-    .main-panel {
-      grid-column: 2;
-      grid-row: 1;
     }
   }
 
   @media (min-width: 1600px) {
     .app-container {
-      grid-template-columns: 252px minmax(0, 1fr) 360px;
+      grid-template-columns: 252px minmax(0, 1fr);
       gap: 28px;
       padding: 24px 16px;
     }

@@ -427,18 +427,18 @@
 
 <style>
   .habit-row {
-    padding: 10px 8px;
-    margin: 4px 0;
-    background: #232636;
-    border: 1px solid #363a4f;
-    border-radius: 12px;
+    padding: 10px 12px 11px;
+    margin: 0;
+    background: transparent;
+    border: none;
+    border-radius: 0;
     transition: background 100ms, box-shadow 100ms;
   }
 
   .habit-row.active {
-    background: #2d2a4a;
-    border: 1px solid #6c5c94;
-    box-shadow: 0 0 12px rgba(203, 166, 247, 0.15);
+    background: var(--c-accent-soft, rgba(203, 166, 247, 0.11));
+    border: none;
+    box-shadow: inset 3px 0 0 var(--c-accent, #cba6f7);
   }
 
   .habit-header {
@@ -446,14 +446,15 @@
     justify-content: space-between;
     align-items: center;
     gap: 8px;
-    margin-bottom: 8px;
+    margin-bottom: 9px;
   }
 
   .habit-desc {
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 630;
     line-height: 1.35;
-    color: #e0e2e8;
+    color: var(--c-ink, #e6e9f2);
+    letter-spacing: -0.005em;
     min-width: 0;
     flex: 1;
     /* Titles are user text and the row is narrow on a phone, so a long one takes a
@@ -464,10 +465,17 @@
   .habit-actions {
     display: flex;
     align-items: center;
-    gap: 2px;
+    gap: 1px;
     flex: 0 0 auto;
     /* Text sits about a pixel above the flex centre; optical, not geometric. */
     transform: translateY(-1px);
+    opacity: 0.78;
+    transition: opacity 120ms;
+  }
+
+  .habit-row:hover .habit-actions,
+  .habit-row.active .habit-actions {
+    opacity: 1;
   }
 
   .edit-btn {
@@ -475,21 +483,21 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: 26px;
+    height: 26px;
     padding: 0;
     border: none;
-    border-radius: 6px;
+    border-radius: 7px;
     background: none;
-    color: #7f849c;
+    color: var(--c-muted, #6e758c);
     line-height: 1;
     cursor: pointer;
     flex: 0 0 auto;
   }
 
   .edit-btn:hover {
-    color: #cdd6f4;
-    background: #363a4f;
+    color: var(--c-ink2, #cdd6f4);
+    background: var(--c-panel2, #2a3040);
   }
 
   .action-icon {
@@ -503,16 +511,17 @@
     width: auto;
     min-width: 30px;
     padding: 0 5px 2px;
-    color: #a6e3a1;
-    font-size: 13px;
-    font-weight: 700;
+    color: var(--c-mint, #a6e3a1);
+    font-size: 11.5px;
+    font-weight: 750;
     line-height: 1;
     font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
   }
 
   .increment-btn:hover {
-    color: #a6e3a1;
-    background: #363a4f;
+    color: color-mix(in srgb, var(--c-mint, #a6e3a1) 80%, white 20%);
+    background: var(--c-panel2, #2a3040);
   }
 
   .edit-btn.dimmed {
@@ -521,16 +530,17 @@
   }
 
   .edit-btn.dimmed:hover {
-    color: #7f849c;
+    color: var(--c-muted, #6e758c);
     background: none;
   }
 
   .circles-row {
     display: flex;
-    justify-content: space-between;
-    gap: 4px;
+    justify-content: center;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 1px;
     min-width: 0;
-    overflow: hidden;
   }
 
   /* Prompts sit between the name and the week so the trigger reads before the
@@ -538,7 +548,7 @@
      moment that already happens, a pearl is an irritant the day throws at you. */
   .prompts {
     list-style: none;
-    margin: -4px 0 8px;
+    margin: -3px 0 8px;
     padding: 0;
     display: flex;
     flex-direction: column;
@@ -546,17 +556,18 @@
   }
 
   .prompt {
-    font-size: 11px;
+    font-size: 10.5px;
     line-height: 1.35;
-    /* 6.73:1 on the card; the old #6c7086 was 3.07:1, under the 4.5:1 floor for 11px */
-    color: #a6adc8;
+    color: var(--c-ink2, #9aa1b7);
     overflow-wrap: anywhere;
+    padding-left: 9px;
+    border-left: 2px solid color-mix(in srgb, var(--c-accent, #cba6f7) 42%, transparent);
   }
 
-  /* Carries the meaning ("After I" / "If"), so it leads: 10.36:1, the brightest thing
-     on the line. The old #585b70 was 2.24:1 and read as invisible. */
+  /* Carries the meaning ("After I" / "If"), so it leads: the brightest thing
+     on the line. */
   .prompt-kind {
-    color: #cdd6f4;
+    color: var(--c-ink, #cdd6f4);
     font-weight: 600;
   }
 
@@ -565,17 +576,16 @@
   }
 
   .prompt-pearl {
-    color: #cba6f7;
-    border-left: 2px solid #6c4f86;
-    padding-left: 7px;
+    color: var(--c-accent, #cba6f7);
+    border-left-color: color-mix(in srgb, var(--c-accent, #cba6f7) 42%, transparent);
   }
 
   /* "While" is neither a moment you pass through nor an irritant: it is a stretch of time
      you are already inside, so it gets its own hue rather than borrowing either. */
   .prompt-while {
     color: #94e2d5;
-    border-left: 2px dashed #4a7d78;
-    padding-left: 7px;
+    border-left-style: dashed;
+    border-left-color: color-mix(in srgb, #94e2d5 45%, transparent);
   }
 
   /* The connector: the prompts above are the trigger, the squares below are where it
@@ -591,44 +601,64 @@
 
   .circle {
     flex: 1 1 0;
-    max-width: 56px;
-    height: 38px;
+    width: auto;
+    height: auto;
+    max-width: 44px;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    aspect-ratio: 1 / 1;
+    border-radius: 50%;
     border: none;
-    border-radius: 8px;
-    background: #363a4f;
-    color: #6c7086;
-    font-size: 11px;
-    font-weight: 600;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    background: var(--c-panel2, #252a39);
+    color: var(--c-muted, #646b82);
+    box-shadow: inset 0 0 0 1px var(--c-line, #2f3446);
+    font-family: inherit;
+    font-size: 10.5px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
     cursor: pointer;
     transition: background 150ms, box-shadow 150ms;
   }
 
   .circle:hover {
-    background: #454a60;
-  }
-
-  .circle-today {
-    border: 2px solid #b4befe;
+    background: var(--c-line, #2a3040);
+    color: var(--c-ink2, #cdd6f4);
   }
 
   .circle-complete {
-    background: #a6e3a1;
-    color: #1e1e2e;
+    background: var(--c-mint, #a6e3a1);
+    color: var(--c-mint-ink, #142016);
+    box-shadow: none;
   }
 
   .circle-partial {
-    background: #1e1e2e;
-    color: #f9e2af;
-    border: 2px solid #f9e2af;
+    background: color-mix(in srgb, var(--c-amber, #f9e2af) 10%, var(--c-panel, #1b1e29));
+    color: var(--c-amber, #f9e2af);
+    box-shadow: inset 0 0 0 1.5px var(--c-amber-soft, rgba(249, 226, 175, 0.45));
+  }
+
+  .circle-today {
+    box-shadow: inset 0 0 0 1px var(--c-line, #2f3446), 0 0 0 2px var(--c-accent, #cba6f7);
+  }
+
+  .circle-complete.circle-today {
+    box-shadow: 0 0 0 2px var(--c-accent, #cba6f7),
+      0 0 10px color-mix(in srgb, var(--c-accent, #cba6f7) 30%, transparent);
+  }
+
+  .circle-partial.circle-today {
+    box-shadow: inset 0 0 0 1.5px var(--c-amber-soft, rgba(249, 226, 175, 0.45)),
+      0 0 0 2px var(--c-accent, #cba6f7);
   }
 
   .circle-active {
-    background: #cba6f7;
-    color: #1e1e2e;
-    box-shadow: 0 0 12px rgba(203, 166, 247, 0.4);
+    background: var(--c-accent, #cba6f7);
+    color: var(--c-accent-ink, #191622);
+    box-shadow: 0 0 0 2px var(--c-accent, #cba6f7),
+      0 0 12px color-mix(in srgb, var(--c-accent, #cba6f7) 40%, transparent);
   }
 
   /* The ring is a box-shadow spread, not a pseudo-element: .circle clips its own
@@ -684,47 +714,57 @@
 
   @media (min-width: 900px) {
     .habit-row {
-      padding: 14px 16px;
-      margin: 6px 0;
-      border-radius: 14px;
-      background: #232636;
-      border-color: #2f3347;
+      padding: 12px 14px 13px;
+      margin: 0;
+      border-radius: 0;
+      background: transparent;
+      border: none;
     }
 
     .habit-row:hover {
-      border-color: #3a3e55;
+      background: rgba(255, 255, 255, 0.018);
+    }
+
+    .habit-row.active {
+      background: var(--c-accent-soft, rgba(203, 166, 247, 0.11));
+      box-shadow: inset 3px 0 0 var(--c-accent, #cba6f7);
     }
 
     .habit-header {
-      margin-bottom: 11px;
+      margin-bottom: 10px;
+      gap: 6px;
     }
 
     .habit-desc {
-      font-size: 14px;
-      color: #e0e2e8;
+      font-size: 13px;
+      color: var(--c-ink, #e6e9f2);
     }
 
     .edit-btn {
-      width: 30px;
-      height: 30px;
+      width: 26px;
+      height: 26px;
     }
 
     .increment-btn {
       width: auto;
-      min-width: 32px;
-      padding-left: 6px;
-      padding-right: 6px;
-      font-size: 13px;
+      min-width: 30px;
+      padding-left: 5px;
+      padding-right: 5px;
+      font-size: 11.5px;
     }
 
     .circles-row {
-      gap: 6px;
+      gap: 5px;
     }
 
     .circle {
-      height: 44px;
-      border-radius: 10px;
-      font-size: 12px;
+      flex: 1 1 0;
+      width: auto;
+      height: auto;
+      min-width: 0;
+      max-width: 35px;
+      aspect-ratio: 1 / 1;
+      font-size: 9.5px;
     }
   }
 </style>

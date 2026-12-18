@@ -91,6 +91,7 @@
 <svelte:window on:keydown={handleKeydown} />
 
 <div class="quote-block" role="button" tabindex="0" aria-label="Edit quote" on:click={openEditor} on:keydown={openOnKey}>
+  <div class="quote-label"><span>Quote</span><span class="quote-edit" aria-hidden="true">✎</span></div>
   {#if quote}
     <span class="quote-text">❝ {quote.content}</span>
   {:else}
@@ -147,32 +148,95 @@
     overflow-wrap: anywhere;
   }
 
+  .quote-label {
+    display: none;
+  }
+
   .quote-placeholder {
     color: #6c7086;
   }
 
   @media (min-width: 900px) {
     .quote-block {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      height: 132px;
       text-align: left;
-      padding: 18px 18px 18px 20px;
+      padding: 14px 15px 13px;
       margin: 0;
-      border: 1px solid #2f3347;
-      border-left: 3px solid #cba6f7;
-      border-radius: 4px 18px 18px 4px;
-      background: #232636;
-      font-size: 14px;
-      line-height: 1.6;
-      transition: background 140ms, border-color 140ms;
+      border: 1px solid var(--c-quote-border);
+      border-radius: 16px;
+      background: linear-gradient(155deg, var(--c-quote-1), var(--c-quote-2));
+      color: var(--c-quote-text);
+      box-shadow: 0 10px 22px rgba(8, 6, 18, 0.25);
+      font-size: 12.5px;
+      line-height: 1.45;
+      overflow: hidden;
+      transition: border-color 140ms, filter 140ms;
+    }
+
+    .quote-block::after {
+      content: "”";
+      position: absolute;
+      right: 10px;
+      bottom: -26px;
+      font-family: 'IBM Plex Serif', Georgia, serif;
+      font-size: 112px;
+      line-height: 1;
+      color: color-mix(in srgb, var(--c-accent) 14%, transparent);
+      pointer-events: none;
     }
 
     .quote-block:hover {
-      background: #262a3c;
-      border-color: #3a3e55;
-      border-left-color: #dcc9fb;
+      border-color: color-mix(in srgb, var(--c-accent) 45%, var(--c-quote-border));
+      filter: brightness(1.06);
+    }
+
+    .quote-label {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 7px;
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color: var(--c-quote-label);
+      white-space: nowrap;
+    }
+
+    .quote-edit {
+      font-size: 11px;
+      letter-spacing: 0;
+      color: var(--c-quote-fine);
+      opacity: 0.7;
     }
 
     .quote-text {
-      color: #b8bfd8;
+      position: relative;
+      z-index: 1;
+      color: var(--c-quote-text);
+      font-family: 'IBM Plex Serif', Georgia, serif;
+      font-style: normal;
+      font-size: 12.5px;
+      line-height: 1.45;
+      text-align: left;
+      display: -webkit-box;
+      -webkit-line-clamp: 4;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .quote-placeholder {
+      position: relative;
+      z-index: 1;
+      color: var(--c-quote-fine);
+      font-family: 'IBM Plex Serif', Georgia, serif;
+      font-size: 12.5px;
     }
   }
 

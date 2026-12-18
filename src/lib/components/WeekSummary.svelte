@@ -91,33 +91,29 @@
 
   <div class="week-card">
     <div class="week-card-head">
-      <span class="week-title">This week</span>
-      <span>{weekLabel}</span>
+      <span class="week-label">This week</span>
+      <span class="week-range">{weekLabel}</span>
     </div>
-    <div class="week-metrics">
-      <div class="week-metric">
-        <strong>{totalDone}</strong>
-        <span>done</span>
+    <div class="week-body">
+      <div class="week-copy">
+        <div class="week-pct">{rate}<small>%</small></div>
+        <p><b>{totalDone} done</b> · {perfectDays} perfect {perfectDays === 1 ? 'day' : 'days'}</p>
       </div>
-      <div class="week-metric">
-        <strong>{perfectDays}</strong>
-        <span>perfect days</span>
-      </div>
-      <div class="week-metric">
-        <strong>{rate}<small>%</small></strong>
-        <span>completion</span>
-      </div>
-    </div>
-    <p class="week-bars-caption">Habits completed per day</p>
-    <div class="week-bars" aria-hidden="true">
-      {#each days as day}
-        <div class="week-bar" title={day.title}>
-          <div class="week-bar-track" class:is-today={day.today}>
-            <div class="week-bar-fill" style="height: {day.height}%"></div>
+      <div class="week-bars" aria-hidden="true">
+        {#each days as day}
+          <div class="week-bar" title={day.title}>
+            <div class="week-bar-col">
+              <div
+                class="week-bar-fill"
+                class:is-today={day.today}
+                class:is-empty={day.height === 0}
+                style="height: {day.height}%"
+              ></div>
+            </div>
+            <span class:is-today={day.today}>{day.letter}</span>
           </div>
-          <span class:is-today={day.today}>{day.letter}</span>
-        </div>
-      {/each}
+        {/each}
+      </div>
     </div>
   </div>
 {/if}
@@ -125,7 +121,7 @@
 <style>
   .week-summary {
     font-size: 11px;
-    color: #6c7086;
+    color: var(--c-muted, #6c7086);
     padding: 6px 12px;
     text-align: center;
   }
@@ -141,123 +137,138 @@
 
     .week-card {
       display: block;
-      background: #232636;
-      border: 1px solid #2f3347;
-      border-radius: 18px;
-      padding: 18px;
+      height: 132px;
+      padding: 14px 15px 13px;
+      background: var(--c-panel, #232636);
+      border: 1px solid var(--c-line2, #2f3347);
+      border-radius: 16px;
+      box-shadow: 0 10px 24px rgba(4, 6, 12, 0.18);
+      overflow: hidden;
+      min-width: 0;
     }
 
     .week-card-head {
       display: flex;
-      align-items: baseline;
+      align-items: center;
       justify-content: space-between;
       gap: 8px;
-      margin-bottom: 14px;
-    }
-
-    .week-title {
-      font-size: 13px;
-      font-weight: 700;
-      color: #cdd6f4;
-      letter-spacing: 0;
-    }
-
-    .week-card-head span {
-      font-size: 10px;
-      color: #6c7086;
-      white-space: nowrap;
-    }
-
-    .week-metrics {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 6px;
-      margin-bottom: 16px;
-    }
-
-    .week-metric {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      min-width: 0;
-    }
-
-    .week-metric strong {
-      font-size: 19px;
-      line-height: 1.1;
-      font-weight: 700;
-      color: #e6e9f5;
-      letter-spacing: -0.02em;
-      font-variant-numeric: tabular-nums;
-      white-space: nowrap;
-    }
-
-    .week-metric strong small {
-      font-size: 12px;
-      color: #8b90a6;
-      font-weight: 600;
-    }
-
-    .week-metric span {
-      font-size: 10px;
-      color: #6c7086;
-    }
-
-    .week-bars-caption {
+      margin-bottom: 9px;
       font-size: 9px;
-      color: #6c7086;
-      margin-bottom: 6px;
+      font-weight: 700;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color: var(--c-muted, #6c7086);
+      white-space: nowrap;
+    }
+
+    .week-range {
+      letter-spacing: 0.04em;
+      font-weight: 600;
+      font-size: 9.5px;
+      text-transform: none;
+      color: var(--c-faint, #5f6579);
+    }
+
+    .week-body {
+      display: flex;
+      align-items: flex-end;
+      gap: 12px;
+      height: 80px;
+    }
+
+    .week-copy {
+      flex: none;
+      width: 106px;
+    }
+
+    .week-pct {
+      font-family: 'IBM Plex Serif', Georgia, serif;
+      font-size: 29px;
+      font-weight: 600;
+      line-height: 1;
+      letter-spacing: -0.04em;
+      color: var(--c-ink, #e6e9f2);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .week-pct small {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--c-muted, #70778d);
+      letter-spacing: 0;
+      margin-left: 2px;
+    }
+
+    .week-copy p {
+      margin: 7px 0 0;
+      font-size: 9.5px;
+      line-height: 1.45;
+      color: var(--c-muted, #70778d);
+    }
+
+    .week-copy p b {
+      color: var(--c-ink2, #a7adc0);
+      font-weight: 650;
     }
 
     .week-bars {
+      flex: 1;
+      min-width: 0;
       display: grid;
       grid-template-columns: repeat(7, 1fr);
-      gap: 6px;
-      height: 58px;
+      gap: 5px;
+      height: 80px;
+      align-items: end;
     }
 
     .week-bar {
       display: flex;
       flex-direction: column;
       align-items: center;
+      justify-content: flex-end;
       gap: 5px;
       min-width: 0;
       height: 100%;
     }
 
-    .week-bar-track {
-      position: relative;
+    .week-bar-col {
       flex: 1;
       width: 100%;
-      border-radius: 4px;
-      background: #2a2e3f;
-      overflow: hidden;
-    }
-
-    .week-bar-track.is-today {
-      background: #2a2e3f;
-      box-shadow: inset 0 0 0 1px rgba(203, 166, 247, 0.5);
+      display: flex;
+      align-items: flex-end;
     }
 
     .week-bar-fill {
-      position: absolute;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      border-radius: 4px;
-      background: #a6e3a1;
+      width: 100%;
+      min-height: 4px;
+      border-radius: 4px 4px 2px 2px;
+      background: linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--c-mint, #a6e3a1) 85%, white 15%),
+        var(--c-mint-deep, #8ed58a)
+      );
       transition: height 300ms ease;
     }
 
+    .week-bar-fill.is-empty {
+      background: var(--c-line2, #232736);
+    }
+
+    .week-bar-fill.is-today {
+      background: var(--c-accent, #cba6f7);
+    }
+
     .week-bar span {
-      font-size: 9px;
-      font-weight: 600;
-      color: #6c7086;
+      font-size: 8.5px;
+      font-weight: 650;
+      color: var(--c-muted, #70778d);
       line-height: 1;
     }
 
     .week-bar span.is-today {
-      color: #dcc9fb;
+      color: color-mix(in srgb, var(--c-accent, #cba6f7) 75%, var(--c-ink, #e6e9f2));
+      font-weight: 750;
     }
   }
 </style>

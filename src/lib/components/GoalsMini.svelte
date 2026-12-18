@@ -20,12 +20,18 @@
           const bOver = b.due_date < today;
           if (aOver !== bOver) return aOver ? -1 : 1;
           return a.due_date < b.due_date ? -1 : a.due_date > b.due_date ? 1 : 0;
-        })
-        .slice(0, 3);
+        });
     } catch {
       goals = [];
     }
   }
+
+  $: next = goals[0] ?? null;
+  $: moreCount = Math.max(0, goals.length - 1);
+  $: pct =
+    next?.type === 'numbered'
+      ? Math.round(progress(next.current_value, next.start_value ?? next.current_value, next.target_value) * 100)
+      : 0;
 
   onMount(() => {
     load();
@@ -35,128 +41,155 @@
   });
 </script>
 
-{#if goals.length > 0}
-  <div class="goals-mini">
-    <div class="mini-head">
-      <span class="mini-title-head">Next up</span>
-      <button on:click={() => onOpen?.()}>All goals</button>
+<div class="goals-mini">
+  {#if next}
+    <div class="g-label">
+      <span>Next goal</span>
+      <span class="fine" class:overdue={next.due_date < today}>
+        {daysText(daysUntil(today, next.due_date))}
+      </span>
     </div>
-    <ul>
-      {#each goals as goal (goal.id)}
-        <li>
-          <div class="mini-row">
-            <span class="mini-title">{goal.title}</span>
-            <span class="mini-due" class:overdue={goal.due_date < today}>
-              {daysText(daysUntil(today, goal.due_date))}
-            </span>
-          </div>
-          {#if goal.type === 'numbered'}
-            <div class="mini-track">
-              <div class="mini-fill" style="width: {Math.round(progress(goal.current_value, goal.start_value ?? goal.current_value, goal.target_value) * 100)}%"></div>
-            </div>
-          {/if}
-        </li>
-      {/each}
-    </ul>
-  </div>
-{/if}
+    <div class="g-title">{next.title}</div>
+    {#if next.type === 'numbered'}
+      <div class="g-bar"><i style="width: {pct}%"></i></div>
+      <div class="g-meta"><b>{pct}%</b><span>{next.current_value} of {next.target_value}</span></div>
+    {:else}
+      <div class="g-meta"><span class="g-note">{next.description || 'No numeric target'}</span></div>
+    {/if}
+    <button class="g-foot" on:click={() => onOpen?.()}>
+      {#if moreCount > 0}
+        {moreCount} more active {moreCount === 1 ? 'goal' : 'goals'}
+      {:else}
+        View all goals
+      {/if}
+    </button>
+  {:else}
+    <div class="g-label"><span>Next goal</span></div>
+    <div class="g-title g-empty">No active goals</div>
+    <button class="g-foot" on:click={() => onOpen?.()}>Open goals</button>
+  {/if}
+</div>
 
 <style>
   .goals-mini {
-    display: none;
+    display: flex;
+    flex-direction: column;
+    height: 132px;
+    padding: 14px 15px 13px;
+    background: var(--c-panel, #232636);
+    border: 1px solid var(--c-line2, #2f3347);
+    border-radius: 16px;
+    box-shadow: 0 10px 24px rgba(4, 6, 12, 0.18);
+    overflow: hidden;
+    min-width: 0;
   }
 
-  @media (min-width: 1360px) {
-    .goals-mini {
-      display: block;
-      background: #232636;
-      border: 1px solid #2f3347;
-      border-radius: 18px;
-      padding: 18px;
-    }
+  .g-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 9px;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--c-muted, #70778d);
+    white-space: nowrap;
+  }
 
-    .mini-head {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 12px;
-    }
+  .g-label .fine {
+    letter-spacing: 0.04em;
+    font-weight: 600;
+    color: var(--c-faint, #5f6579);
+    text-transform: none;
+    font-size: 9.5px;
+  }
 
-    .mini-title-head {
-      font-size: 13px;
-      font-weight: 700;
-      color: #cdd6f4;
-    }
+  .g-label .fine.overdue {
+    color: #f38ba8;
+  }
 
-    .mini-head button {
-      border: none;
-      background: none;
-      padding: 0;
-      color: #8b90a6;
-      font-size: 10px;
-      font-weight: 600;
-      cursor: pointer;
-    }
+  .g-title {
+    font-family: 'IBM Plex Serif', Georgia, serif;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+    color: var(--c-ink, #e6e9f2);
+    margin: 0 0 9px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 
-    .mini-head button:hover {
-      color: #dcc9fb;
-    }
+  .g-title.g-empty {
+    color: var(--c-muted, #70778d);
+    font-size: 14px;
+  }
 
-    ul {
-      list-style: none;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      margin: 0;
-      padding: 0;
-    }
+  .g-bar {
+    height: 6px;
+    border-radius: 99px;
+    background: var(--c-line2, #232736);
+    overflow: hidden;
+    flex: none;
+  }
 
-    .mini-row {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 10px;
-    }
+  .g-bar i {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--c-accent, #cba6f7), var(--c-mint, #a6e3a1));
+  }
 
-    .mini-title {
-      min-width: 0;
-      /* The due text on the right eats ~60px, so a long goal title wrapped on one
-         line only had room for an ellipsis. Two lines instead of a cut-off title. */
-      display: -webkit-box;
-      -webkit-line-clamp: 2;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      line-height: 1.35;
-      color: #cdd6f4;
-      font-size: 12px;
-      font-weight: 600;
-    }
+  .g-meta {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 8px;
+    font-size: 9.5px;
+    color: var(--c-muted, #70778d);
+  }
 
-    .mini-due {
-      flex-shrink: 0;
-      color: #6c7086;
-      font-size: 10px;
-      white-space: nowrap;
-    }
+  .g-meta b {
+    font-family: 'IBM Plex Serif', Georgia, serif;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    color: var(--c-mint, #a6e3a1);
+  }
 
-    .mini-due.overdue {
-      color: #f38ba8;
-    }
+  .g-meta span {
+    white-space: nowrap;
+  }
 
-    .mini-track {
-      height: 3px;
-      margin-top: 6px;
-      border-radius: 999px;
-      background: #2a2e3f;
-      overflow: hidden;
-    }
+  .g-meta .g-note {
+    white-space: normal;
+    line-height: 1.35;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
 
-    .mini-fill {
-      height: 100%;
-      border-radius: 999px;
-      background: #89b4fa;
-    }
+  .g-foot {
+    margin-top: auto;
+    padding: 7px 0 0;
+    border: none;
+    border-top: 1px solid var(--c-line2, #232736);
+    background: none;
+    width: 100%;
+    text-align: left;
+    font-family: inherit;
+    font-size: 9.5px;
+    font-weight: 600;
+    color: var(--c-muted, #70778d);
+    cursor: pointer;
+  }
+
+  .g-foot:hover {
+    color: var(--c-accent, #cba6f7);
   }
 </style>

@@ -15,6 +15,7 @@
   export let onUnarchive = null;
   export let onPermanentDelete = null;
   export let onOpenNote = null;
+  export let scroll = false;
 
   let groups = [];
   let archivedHabits = [];
@@ -34,14 +35,15 @@
   let dropAfter = false;
   let dropProcessed = false;
 
-  // Desktop board geometry: up to four equal lanes, fewer when the panel is
-  // too narrow to give each one a readable 340px card. Derived from the panel
+  // Desktop board geometry: up to five equal lanes, fewer when the panel is
+  // too narrow to give each one a readable card. Derived from the panel
   // itself (not the window) so the side rail appearing doesn't miscount.
-  const MIN_COLUMN_PX = 340;
-  const COLUMN_GAP_PX = 14;
-  const MAX_COLUMNS = 4;
+  const MIN_COLUMN_PX = 230;
+  const COLUMN_GAP_PX = 10;
+  const MAX_COLUMNS = 5;
+  const GROUP_ACCENTS = ['#8fb9a8', '#e6b17e', '#c9a6e6', '#d2b46a', '#8eb7d9'];
   let columnCount = 1;
-  let columnBuckets = [[]];
+  let columnBuckets = [];
 
   function trackColumns(node) {
     const measure = () => {
@@ -67,6 +69,12 @@
     const raw = Number(group?.column_index);
     if (!Number.isFinite(raw) || raw < 0) return 0;
     return Math.min(MAX_COLUMNS - 1, Math.floor(raw));
+  }
+
+  function groupAccent(group, index) {
+    if (group.color) return group.color;
+    const id = Number(group.id) || index + 1;
+    return GROUP_ACCENTS[(Math.max(1, id) - 1) % GROUP_ACCENTS.length];
   }
 
   function displayColumn(group) {
@@ -445,7 +453,7 @@
   $: columnBuckets = buildColumns(visibleGroups, columnCount);
 </script>
 
-<div class="habit-list">
+<div class="habit-list" class:page-scroll={scroll}>
   {#if mounted}
     <div class="habit-list-header">
       {#if !showArchived}
@@ -498,7 +506,7 @@
                 class:drop-before={draggedType === 'group' && dropTargetType === 'group' && dropTarget && dropTarget.id === group.id && !dropAfter}
                 class:drop-after={draggedType === 'group' && dropTargetType === 'group' && dropTarget && dropTarget.id === group.id && dropAfter}
                 class:drop-target={draggedType === 'group' && dropTargetType === 'group' && dropTarget && dropTarget.id === group.id}
-                style={group.color ? `border-left: 3px solid ${group.color};` : ''}>
+                style="--gc: {groupAccent(group, groups.indexOf(group))}">
           <div class="group-header"
             draggable={true}
             on:dragstart={(e) => handleDragStart('group', group, e)}
@@ -506,13 +514,13 @@
             on:dragover|capture={(e) => handleDragOver('group', group, e)}
             on:drop|capture={(e) => handleDrop('group', group, e)}>
             <div class="group-drag-handle">⋮⋮</div>
-            {#if group.icon}<span class="group-icon">{group.icon}</span>{/if}
+            <span class="group-icon">{group.icon || group.name.slice(0, 1).toUpperCase()}</span>
             {#if editingGroupId === group.id}
               <input class="group-name-input" type="text" bind:value={editingGroupName} on:blur={() => saveGroupName(group)} on:keydown={(e) => e.key === 'Enter' && saveGroupName(group)} />
             {:else}
               <span class="group-name" on:click={() => toggleGroupCollapsed(group)}>{group.name}</span>
             {/if}
-            <span class="group-count">({group.visibleCount})</span>
+            <span class="group-count">{group.visibleCount}</span>
             <button class="group-chevron" on:click={() => toggleGroupCollapsed(group)}>
               {group.collapsed ? '▶' : '▼'}
             </button>
@@ -651,74 +659,35 @@
     margin-left: auto;
   }
 
-  .add-group-btn {
+  .add-group-btn,
+  .note-btn,
+  .hide-toggle,
+  .archive-toggle {
     background: none;
-    border: 1px solid #363a4f;
-    border-radius: 8px;
-    color: #6c7086;
+    border: 1px solid var(--c-line2, #363a4f);
+    border-radius: 9px;
+    color: var(--c-muted, #6c7086);
     font-size: 11px;
     padding: 4px 10px;
     cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     transition: background 150ms, color 150ms, border-color 150ms;
   }
 
-  .add-group-btn:hover {
-    background: #2a2e3f;
-    color: #cdd6f4;
-  }
-
-  .note-btn {
-    background: none;
-    border: 1px solid #363a4f;
-    border-radius: 8px;
-    color: #6c7086;
-    font-size: 11px;
-    padding: 4px 10px;
-    cursor: pointer;
-    transition: background 150ms, color 150ms, border-color 150ms;
-  }
-
-  .note-btn:hover {
-    background: #2a2e3f;
-    color: #cdd6f4;
-  }
-
-  .hide-toggle {
-    background: none;
-    border: 1px solid #363a4f;
-    border-radius: 8px;
-    color: #6c7086;
-    font-size: 11px;
-    padding: 4px 10px;
-    cursor: pointer;
-    transition: background 150ms, color 150ms, border-color 150ms;
-  }
-
-  .hide-toggle:hover {
-    background: #2a2e3f;
-    color: #cdd6f4;
+  .add-group-btn:hover,
+  .note-btn:hover,
+  .hide-toggle:hover,
+  .archive-toggle:hover {
+    background: var(--c-panel2, #2a2e3f);
+    color: var(--c-ink2, #cdd6f4);
   }
 
   .hide-toggle.active {
-    background: #363a4f;
-    color: #cdd6f4;
-    border-color: #b4befe;
-  }
-
-  .archive-toggle {
-    background: none;
-    border: 1px solid #363a4f;
-    border-radius: 8px;
-    color: #6c7086;
-    font-size: 11px;
-    padding: 4px 10px;
-    cursor: pointer;
-    transition: background 150ms, color 150ms, border-color 150ms;
-  }
-
-  .archive-toggle:hover {
-    background: #2a2e3f;
-    color: #cdd6f4;
+    background: var(--c-line, #363a4f);
+    color: var(--c-ink, #cdd6f4);
+    border-color: var(--c-accent, #b4befe);
   }
 
   .archive-toggle.back {
@@ -740,26 +709,26 @@
 
   .new-group-row input {
     flex: 1;
-    background: #363a4f;
-    border: 1px solid #454a60;
+    background: var(--c-panel2, #363a4f);
+    border: 1px solid var(--c-line, #454a60);
     border-radius: 8px;
     padding: 6px 10px;
-    color: #cdd6f4;
+    color: var(--c-ink, #cdd6f4);
     font-size: 13px;
   }
 
   .new-group-row button {
-    background: #363a4f;
-    border: 1px solid #454a60;
+    background: var(--c-panel2, #363a4f);
+    border: 1px solid var(--c-line, #454a60);
     border-radius: 8px;
-    color: #cdd6f4;
+    color: var(--c-ink, #cdd6f4);
     font-size: 12px;
     padding: 6px 10px;
     cursor: pointer;
   }
 
   .new-group-row button:hover {
-    background: #454a60;
+    background: var(--c-line, #454a60);
   }
 
   .habit-list-inner {
@@ -860,6 +829,7 @@
   .habit-columns {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
     align-items: stretch;
   }
 
@@ -871,9 +841,13 @@
 
   .group-section {
     position: relative;
-    margin-bottom: 8px;
-    border-radius: 8px;
-    background: rgba(255,255,255,0.01);
+    margin-bottom: 12px;
+    border-radius: 17px;
+    background: var(--c-panel, #1b1e29);
+    border: 1px solid var(--c-line2, #232736);
+    overflow: hidden;
+    box-shadow: 0 12px 30px rgba(4, 6, 12, 0.18);
+    min-width: 0;
   }
 
   .group-section.dragging {
@@ -891,8 +865,8 @@
     right: 8px;
     height: 3px;
     border-radius: 999px;
-    background: #b4befe;
-    box-shadow: 0 0 10px rgba(180, 190, 254, 0.75);
+    background: var(--c-accent, #b4befe);
+    box-shadow: 0 0 10px color-mix(in srgb, var(--c-accent, #b4befe) 75%, transparent);
     pointer-events: none;
     z-index: 3;
   }
@@ -906,22 +880,31 @@
   }
 
   .group-section.drop-target {
-    background: rgba(180, 190, 254, 0.06);
+    background: color-mix(in srgb, var(--c-accent, #b4befe) 6%, var(--c-panel, #1b1e29));
   }
 
   .group-header {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 8px 6px;
+    gap: 9px;
+    padding: 12px 13px 10px;
     cursor: grab;
     user-select: none;
-    border-radius: 8px;
+    border-bottom: 1px solid var(--c-line2, #232736);
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--gc, var(--c-accent, #cba6f7)) 16%, transparent),
+      color-mix(in srgb, var(--gc, var(--c-accent, #cba6f7)) 6%, transparent)
+    );
     transition: background 150ms;
   }
 
   .group-header:hover {
-    background: rgba(255,255,255,0.03);
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--gc, var(--c-accent, #cba6f7)) 20%, transparent),
+      color-mix(in srgb, var(--gc, var(--c-accent, #cba6f7)) 8%, transparent)
+    );
   }
 
   .group-header:active {
@@ -929,87 +912,112 @@
   }
 
   .group-drag-handle {
-    color: #6c7086;
-    font-size: 10px;
-    letter-spacing: -1px;
-    cursor: grab;
-    padding: 2px;
+    display: none;
   }
 
   .group-icon {
-    font-size: 14px;
+    width: 28px;
+    height: 28px;
+    flex: none;
+    border-radius: 9px;
+    display: grid;
+    place-items: center;
+    background: color-mix(in srgb, var(--gc, var(--c-accent, #cba6f7)) 24%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gc, var(--c-accent, #cba6f7)) 20%, transparent);
+    font-size: 15px;
     line-height: 1;
   }
 
   .group-name {
-    font-size: 13px;
-    font-weight: 700;
-    color: #a6adc8;
+    font-family: 'IBM Plex Serif', Georgia, serif;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--c-ink, #e6e9f2);
     flex: 1;
+    min-width: 0;
     cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .group-name-input {
     flex: 1;
-    background: #363a4f;
-    border: 1px solid #b4befe;
+    background: var(--c-panel2, #202431);
+    border: 1px solid var(--c-accent, #b4befe);
     border-radius: 6px;
     padding: 4px 8px;
-    color: #cdd6f4;
+    color: var(--c-ink, #cdd6f4);
     font-size: 13px;
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .group-count {
-    font-size: 11px;
-    color: #6c7086;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--c-ink2, #a7adc0);
+    background: color-mix(in srgb, var(--c-ink, #e6e9f2) 7%, transparent);
+    border-radius: 99px;
+    padding: 1px 7px;
+    flex: none;
+  }
+
+  .group-chevron,
+  .group-menu-btn {
+    background: none;
+    border: none;
+    color: var(--c-muted, #70778d);
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    border-radius: 6px;
   }
 
   .group-chevron {
-    background: none;
-    border: none;
-    color: #6c7086;
     font-size: 10px;
-    cursor: pointer;
     padding: 2px 4px;
   }
 
   .group-menu-btn {
-    background: none;
-    border: none;
-    color: #6c7086;
     font-size: 16px;
     cursor: pointer;
     padding: 2px 6px;
     line-height: 1;
   }
 
+  .group-chevron:hover,
+  .group-menu-btn:hover {
+    background: var(--c-panel2, #202431);
+    color: var(--c-ink2, #a7adc0);
+  }
+
   .group-menu {
     display: flex;
     gap: 6px;
-    padding: 4px 8px 8px;
-    margin-left: 20px;
+    padding: 4px 13px 10px;
   }
 
   .group-menu button {
-    background: #363a4f;
-    border: 1px solid #454a60;
+    background: var(--c-panel2, #202431);
+    border: 1px solid var(--c-line, #2a2f3f);
     border-radius: 6px;
-    color: #cdd6f4;
+    color: var(--c-ink2, #a7adc0);
     font-size: 11px;
     padding: 4px 8px;
     cursor: pointer;
   }
 
   .group-menu button:hover {
-    background: #454a60;
+    background: var(--c-line, #2a2f3f);
+    color: var(--c-ink, #e6e9f2);
   }
 
   .icon-color-picker {
     padding: 8px;
-    margin: 0 4px 8px;
-    background: #1e1e2e;
-    border: 1px solid #363a4f;
+    margin: 0 10px 10px;
+    background: var(--c-bg, #11131a);
+    border: 1px solid var(--c-line2, #232736);
     border-radius: 8px;
   }
 
@@ -1029,26 +1037,26 @@
     overflow-y: auto;
     padding-right: 4px;
     scrollbar-width: thin;
-    scrollbar-color: #454a60 transparent;
+    scrollbar-color: var(--c-line, #454a60) transparent;
   }
 
   .picker-icon {
     width: 28px;
     height: 28px;
     border-radius: 6px;
-    border: 1px solid #454a60;
-    background: #363a4f;
+    border: 1px solid var(--c-line, #454a60);
+    background: var(--c-panel2, #202431);
     display: flex;
     align-items: center;
     justify-content: center;
     font-size: 14px;
     cursor: pointer;
-    color: #cdd6f4;
+    color: var(--c-ink2, #a7adc0);
   }
 
   .picker-icon.active {
-    border-color: #b4befe;
-    background: #454a60;
+    border-color: var(--c-accent, #b4befe);
+    background: var(--c-line, #2a2f3f);
   }
 
   .picker-color {
@@ -1060,8 +1068,8 @@
   }
 
   .picker-color.active {
-    border-color: #cdd6f4;
-    box-shadow: 0 0 0 2px #1e1e2e;
+    border-color: var(--c-ink, #cdd6f4);
+    box-shadow: 0 0 0 2px var(--c-bg, #1e1e2e);
   }
 
   .habit-wrapper {
@@ -1071,8 +1079,8 @@
     transition: background 200ms ease;
   }
 
-  .habit-wrapper:hover {
-    background: rgba(255,255,255,0.02);
+  .habit-wrapper ~ .habit-wrapper {
+    border-top: 1px solid rgba(255, 255, 255, 0.045);
   }
 
   .habit-wrapper:active {
@@ -1084,7 +1092,7 @@
   }
 
   .habit-wrapper.drop-target {
-    background: rgba(180, 190, 254, 0.08);
+    background: color-mix(in srgb, var(--c-accent, #b4befe) 8%, transparent);
   }
 
   .drag-ghost {
@@ -1092,18 +1100,18 @@
     inset: 0;
     pointer-events: none;
     opacity: 0.15;
-    background: #b4befe;
+    background: var(--c-accent, #b4befe);
     border-radius: 8px;
-    border: 1px solid rgba(180, 190, 254, 0.3);
+    border: 1px solid color-mix(in srgb, var(--c-accent, #b4befe) 30%, transparent);
   }
 
   .drop-ghost {
     padding: 8px 12px;
     margin: 4px 0;
-    background: rgba(180, 190, 254, 0.1);
-    border: 1px dashed rgba(180, 190, 254, 0.4);
+    background: color-mix(in srgb, var(--c-accent, #b4befe) 10%, transparent);
+    border: 1px dashed color-mix(in srgb, var(--c-accent, #b4befe) 40%, transparent);
     border-radius: 8px;
-    color: #b4befe;
+    color: var(--c-accent, #b4befe);
     font-size: 14px;
     pointer-events: none;
     opacity: 0.7;
@@ -1112,6 +1120,15 @@
   @media (min-width: 900px) {
     .habit-list {
       padding: 0;
+    }
+
+    .habit-list.page-scroll {
+      flex: none;
+      overflow: visible;
+    }
+
+    .habit-list.page-scroll .habit-list-inner {
+      overflow: visible;
     }
 
     .chip-label {
@@ -1123,8 +1140,8 @@
     }
 
     .habit-list-header {
-      padding: 0 0 14px;
-      gap: 14px;
+      padding: 0 0 12px;
+      gap: 10px;
       flex-wrap: wrap;
       overflow-x: visible;
     }
@@ -1138,13 +1155,30 @@
     .note-btn,
     .hide-toggle,
     .archive-toggle {
-      font-size: 12px;
-      padding: 8px 13px;
+      font-size: 11px;
+      height: 32px;
+      padding: 0 11px;
       border-radius: 9px;
-      border-color: #2f3347;
+      border-color: var(--c-line2, #232736);
+      background: var(--c-panel, #1b1e29);
+      color: var(--c-ink2, #a7adc0);
       display: inline-flex;
       align-items: center;
       gap: 5px;
+    }
+
+    .add-group-btn:hover,
+    .note-btn:hover,
+    .hide-toggle:hover,
+    .archive-toggle:hover {
+      background: var(--c-panel2, #202431);
+      color: var(--c-ink, #e6e9f2);
+    }
+
+    .hide-toggle.active {
+      background: var(--c-panel, #1b1e29);
+      color: var(--c-ink, #e6e9f2);
+      border-color: var(--c-line, #2a2f3f);
     }
 
     .signout-btn {
@@ -1168,11 +1202,13 @@
 
     .habit-list-inner {
       padding-right: 4px;
+      padding-bottom: 16px;
     }
 
     .habit-columns {
       grid-template-columns: repeat(var(--habit-cols, 1), minmax(0, 1fr));
-      gap: 14px;
+      gap: 10px;
+      align-items: start;
     }
 
     .habit-column {
@@ -1186,20 +1222,20 @@
     }
 
     .habit-column.drop-target {
-      background: rgba(180, 190, 254, 0.045);
-      box-shadow: inset 0 0 0 1px rgba(180, 190, 254, 0.55);
+      background: color-mix(in srgb, var(--c-accent, #cba6f7) 4.5%, transparent);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-accent, #cba6f7) 55%, transparent);
     }
 
     .drop-ghost {
-      margin-bottom: 14px;
+      margin-bottom: 12px;
     }
 
     .group-section {
       margin-bottom: 14px;
-      padding: 2px 10px 10px;
-      background: #20232f;
-      border: 1px solid #2b2f42;
-      border-radius: 16px;
+      padding: 0;
+      background: var(--c-panel, #1b1e29);
+      border: 1px solid var(--c-line2, #232736);
+      border-radius: 17px;
       min-width: 0;
     }
 
@@ -1208,20 +1244,20 @@
     }
 
     .group-header {
-      padding: 10px 6px;
-      gap: 8px;
-    }
-
-    .group-icon {
-      font-size: 16px;
+      padding: 13px 13px 11px;
+      gap: 9px;
     }
 
     .group-name {
-      font-size: 14px;
+      font-size: 15px;
+    }
+
+    .group-icon {
+      font-size: 15px;
     }
 
     .group-count {
-      font-size: 12px;
+      font-size: 10px;
     }
 
     .group-chevron {
@@ -1233,28 +1269,35 @@
     }
 
     .habit-wrapper {
-      border-radius: 14px;
+      border-radius: 0;
     }
 
     .archived-row {
       padding: 14px 16px;
       margin: 6px 0;
       border-radius: 14px;
+      background: var(--c-panel, #1b1e29);
+      border-color: var(--c-line2, #232736);
     }
 
     .archived-desc {
       font-size: 14px;
+      color: var(--c-ink, #e6e9f2);
     }
 
     .unarchive-btn,
     .perm-delete-btn {
       font-size: 12px;
       padding: 8px 12px;
+      background: var(--c-panel2, #202431);
+      border-color: var(--c-line, #2a2f3f);
+      color: var(--c-ink2, #a7adc0);
     }
 
     .empty-archive {
       font-size: 14px;
       padding: 40px 0;
+      color: var(--c-muted, #70778d);
     }
   }
 </style>

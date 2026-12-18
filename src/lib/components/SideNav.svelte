@@ -2,6 +2,7 @@
   import { base } from '$app/paths';
   import { goto } from '$app/navigation';
   import { authStore, logout } from '$lib/stores/auth.js';
+  import { PALETTES, paletteStore } from '$lib/theme.js';
 
   export let activeTab = 'main';
   export let goalsBadge = 0;
@@ -26,6 +27,7 @@
     <span class="brand-word">PomoTasker</span>
   </div>
 
+  <div class="nav-label">Workspace</div>
   <nav class="side-links">
     <button class="side-link" class:active={activeTab === 'main'} on:click={() => activeTab = 'main'}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -76,14 +78,33 @@
     </button>
   </nav>
 
+  <div class="side-rule"></div>
+  <div class="nav-label">Others</div>
+  <button class="side-utility" on:click={() => goto(`${base}/calendar`)}>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="17" rx="2"></rect>
+      <path d="M16 2v4M8 2v4M3 10h18"></path>
+    </svg>
+    <span>Calendar</span>
+  </button>
+
   <div class="side-foot">
-    <button class="side-utility" on:click={() => goto(`${base}/calendar`)}>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <rect x="3" y="4" width="18" height="17" rx="2"></rect>
-        <path d="M16 2v4M8 2v4M3 10h18"></path>
-      </svg>
-      <span>Calendar</span>
-    </button>
+    <div class="palette-picker">
+      <span class="palette-label">Palette</span>
+      <div class="palette-row">
+        {#each PALETTES as p}
+          <button
+            class="swatch"
+            class:active={$paletteStore === p.id}
+            style="background: {p.swatch}"
+            title={p.name}
+            aria-label={`${p.name} palette`}
+            aria-pressed={$paletteStore === p.id}
+            on:click={() => paletteStore.set(p.id)}
+          ></button>
+        {/each}
+      </div>
+    </div>
 
     <div class="side-user">
       <span class="avatar" aria-hidden="true">{initial}</span>
@@ -109,10 +130,11 @@
       display: flex;
       flex-direction: column;
       min-height: 0;
-      padding: 22px 18px 18px;
-      background: #20202f;
-      border: 1px solid #2f3347;
-      border-radius: 20px;
+      height: 100%;
+      padding: 22px 14px 16px;
+      background: var(--c-panel);
+      border: 1px solid var(--c-line2);
+      border-radius: 22px;
       overflow: hidden;
     }
 
@@ -120,7 +142,7 @@
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 0 6px 24px;
+      padding: 0 8px 26px;
     }
 
     .brand-mark {
@@ -129,117 +151,182 @@
       display: grid;
       place-items: center;
       border-radius: 10px;
-      background: #cba6f7;
-      color: #1e1e2e;
+      background: linear-gradient(145deg, color-mix(in srgb, var(--c-accent) 70%, white 30%), var(--c-accent));
+      color: var(--c-accent-ink);
       flex-shrink: 0;
+      box-shadow: 0 6px 16px color-mix(in srgb, var(--c-accent) 22%, transparent);
     }
 
     .brand-mark svg {
-      width: 21px;
-      height: 21px;
+      width: 20px;
+      height: 20px;
     }
 
     .brand-word {
-      font-size: 15px;
+      font-family: 'IBM Plex Serif', Georgia, serif;
+      font-size: 17px;
+      font-weight: 600;
+      color: var(--c-ink);
+      letter-spacing: -0.025em;
+    }
+
+    .nav-label {
+      padding: 0 10px 8px;
+      font-size: 9.5px;
       font-weight: 700;
-      color: #e6e9f5;
-      letter-spacing: -0.01em;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color: var(--c-faint);
     }
 
     .side-links {
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 3px;
     }
 
     .side-link {
       display: flex;
       align-items: center;
-      gap: 11px;
+      gap: 10px;
       width: 100%;
-      padding: 11px 12px;
+      height: 38px;
+      padding: 0 10px;
       border: none;
       border-radius: 10px;
       background: transparent;
-      color: #8b90a6;
-      font-size: 13px;
-      font-weight: 600;
+      color: var(--c-muted);
+      font-size: 12.5px;
+      font-weight: 540;
       text-align: left;
       cursor: pointer;
       transition: background 140ms, color 140ms;
     }
 
     .side-link svg {
-      width: 18px;
-      height: 18px;
+      width: 17px;
+      height: 17px;
       flex-shrink: 0;
+      color: color-mix(in srgb, var(--c-muted) 80%, var(--c-bg));
     }
 
     .side-link:hover {
-      background: #262a3c;
-      color: #cdd6f4;
+      background: var(--c-panel2);
+      color: var(--c-ink2);
     }
 
     .side-link.active {
-      background: #2d2a4a;
-      color: #dcc9fb;
+      background: var(--c-accent-soft);
+      color: var(--c-ink);
+      font-weight: 640;
+    }
+
+    .side-link.active svg {
+      color: var(--c-accent);
     }
 
     .side-badge {
       margin-left: auto;
       min-width: 18px;
-      height: 18px;
+      height: 17px;
       padding: 0 5px;
       border-radius: 999px;
-      background: #f38ba8;
-      color: #1e1e2e;
-      font-size: 10px;
+      background: color-mix(in srgb, var(--c-accent) 18%, var(--c-panel2));
+      color: var(--c-accent);
+      font-size: 9.5px;
       font-weight: 700;
       display: flex;
       align-items: center;
       justify-content: center;
     }
 
-    .side-foot {
-      margin-top: auto;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      padding-top: 20px;
+    .side-rule {
+      height: 1px;
+      background: var(--c-line2);
+      margin: 14px 8px 12px;
     }
 
     .side-utility {
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 9px 12px;
+      padding: 9px 10px;
       border: none;
       border-radius: 9px;
       background: transparent;
-      color: #6c7086;
-      font-size: 12px;
-      font-weight: 600;
+      color: var(--c-muted);
+      font-size: 12.5px;
+      font-weight: 540;
       text-align: left;
       cursor: pointer;
       transition: background 140ms, color 140ms;
     }
 
     .side-utility svg {
-      width: 16px;
-      height: 16px;
+      width: 17px;
+      height: 17px;
+      flex-shrink: 0;
+      color: color-mix(in srgb, var(--c-muted) 80%, var(--c-bg));
     }
 
     .side-utility:hover {
-      background: #262a3c;
-      color: #cdd6f4;
+      background: var(--c-panel2);
+      color: var(--c-ink2);
+    }
+
+    .side-foot {
+      margin-top: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding-top: 18px;
+    }
+
+    .palette-picker {
+      padding: 12px 8px 0;
+      border-top: 1px solid var(--c-line2);
+    }
+
+    .palette-label {
+      display: block;
+      margin-bottom: 8px;
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--c-muted);
+    }
+
+    .palette-row {
+      display: flex;
+      gap: 8px;
+    }
+
+    .swatch {
+      width: 23px;
+      height: 23px;
+      padding: 0;
+      border-radius: 50%;
+      border: 2px solid transparent;
+      cursor: pointer;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+      transition: transform 120ms, border-color 120ms;
+    }
+
+    .swatch:hover {
+      transform: scale(1.08);
+    }
+
+    .swatch.active {
+      border-color: var(--c-ink);
     }
 
     .side-user {
       display: flex;
       align-items: center;
       gap: 9px;
-      padding: 12px 10px 4px;
-      border-top: 1px solid #2f3347;
+      padding: 10px 8px 0;
+      border-top: 1px solid var(--c-line2);
     }
 
     .avatar {
@@ -248,8 +335,8 @@
       border-radius: 50%;
       display: grid;
       place-items: center;
-      background: #363a4f;
-      color: #b4befe;
+      background: var(--c-panel2);
+      color: var(--c-accent);
       font-size: 12px;
       font-weight: 700;
       flex-shrink: 0;
@@ -260,7 +347,7 @@
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      color: #a6adc8;
+      color: var(--c-ink2);
       font-size: 12px;
       font-weight: 600;
     }
@@ -274,7 +361,7 @@
       border: none;
       border-radius: 8px;
       background: transparent;
-      color: #6c7086;
+      color: var(--c-faint);
       cursor: pointer;
       transition: background 140ms, color 140ms;
     }
@@ -285,8 +372,8 @@
     }
 
     .signout:hover {
-      background: #363a4f;
-      color: #f38ba8;
+      background: var(--c-panel2);
+      color: var(--c-accent);
     }
   }
 </style>
