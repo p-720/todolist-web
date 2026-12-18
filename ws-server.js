@@ -76,6 +76,19 @@ function clampSeconds(s) {
 	return Math.max(0, Math.min(MAX_SESSION_SECONDS, Math.floor(s)));
 }
 
+function sessionDateOrToday(value) {
+	if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+		const parsed = new Date(`${value}T00:00:00.000Z`);
+		if (Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value) {
+			return value;
+		}
+	}
+	const today = new Date();
+	return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(
+		today.getDate(),
+	).padStart(2, "0")}`;
+}
+
 // Same identity formula as runKeyOf() in src/lib/stores/timer.js — both must
 // derive it from state every client shares, so N clients stopping one run
 // collide on one sessions.run_key instead of writing N sessions.
@@ -115,7 +128,30 @@ function openRun(state, d) {
 function closeRun(state) {
 	const run = state.run;
 	state.run = null;
-	return run ? clampSeconds((Date.now() - run.startServerMs) / 1000) : null;
+	return run
+		? { runKey: run.key, elapsed: clampSeconds((Date.now() - run.startServerMs) / 1000) }
+		: null;
+}
+
+// A stop relayed by a phone / rofi / a frozen browser tab never reaches a web
+// client able to POST it. The server already knows the habit and the elapsed,
+// so save it here; the web clients' POST then collides on run_key and is a no-op.
+function saveRunSession(user, habitId, elapsed, runKey, date) {
+	if (!habitId || !runKey || !(elapsed > 0)) return false;
+	try {
+		const db = getDb();
+		if (!db.prepare("SELECT id FROM habits WHERE id = ? AND user_id = ?").get(habitId, user.id)) {
+			return false;
+		}
+		const now = new Date().toISOString().replace("T", " ").substring(0, 19);
+		db.prepare(
+			"INSERT OR IGNORE INTO sessions (habit_id, date, duration_seconds, completed_at, value, run_key) VALUES (?, ?, ?, ?, NULL, ?)",
+		).run(habitId, date, elapsed, now, runKey);
+		return true;
+	} catch (e) {
+		console.error(`[ws] session save failed: ${e?.message ?? e}`);
+		return false;
+	}
 }
 
 const stateByUser = new Map(); // userId -> { user, timer, lastHabitId, lastSessionId, snapshot }
@@ -190,16 +226,27 @@ function handleMessage(ws, user, msg) {
 	if (msg.type === "timer:update") {
 		const d = msg.data || {};
 		const fromClient = clientFields(d);
+		const wasActiveHabitId = state.snapshot?.activeHabitId ?? state.timer?.habitId ?? null;
 		// Expire before anything is built: if this update landed on a ghost, the
 		// answer the user's other clients get has to be the stopped state too.
 		const ghosted = expireGhost(state);
 		const running = d.running && !ghosted;
 		let outData = { ...fromClient };
+		let saved = false;
 		if (running) {
 			openRun(state, d);
 		} else {
-			const elapsed = closeRun(state);
-			if (elapsed != null) outData.serverElapsed = elapsed;
+			const closed = closeRun(state);
+			if (closed != null) {
+				outData.serverElapsed = closed.elapsed;
+				saved = saveRunSession(
+					user,
+					wasActiveHabitId,
+					closed.elapsed,
+					closed.runKey,
+					sessionDateOrToday(msg.sessionDate),
+				);
+			}
 		}
 		// a non-running update IS the stopped state: fold over STOPPED so a client
 		// that omits fields can't leave the snapshot half-running
@@ -215,6 +262,7 @@ function handleMessage(ws, user, msg) {
 		// sender's socket aborted the broadcast and left every other client holding a
 		// running timer nobody had stopped.
 		broadcastToUser(user.id, { ...msg, data: outData, user: user.username });
+		if (saved) broadcastToUser(user.id, { type: "sessions:update", user: user.username });
 		// its own broadcast is filtered by clientId — without this echo the client
 		// that just started/stopped never sees the stamps for its own run
 		sendSafe(ws, JSON.stringify({ type: "timer:sync", data: syncSnapshot(user), user: user.username }));
@@ -224,18 +272,35 @@ function handleMessage(ws, user, msg) {
 		// Normalize to a full stopped state: otherwise the snapshot stays
 		// "running" forever when no web client is connected to echo the stop, and
 		// every new client is synced a stale running timer.
-		const elapsed = closeRun(state);
+		const wasActiveHabitId = state.snapshot?.activeHabitId ?? state.timer?.habitId ?? null;
+		const closed = closeRun(state);
 		state.snapshot = { ...STOPPED, ...clientFields(msg.data), ...liveRun(state) };
 		state.timer = null;
 		msg = {
 			...msg,
 			data: {
 				...(msg.data || {}),
-				...(elapsed != null ? { serverElapsed: elapsed } : {}),
+				...(closed != null ? { serverElapsed: closed.elapsed } : {}),
 				...liveRun(state),
 				serverNow: Date.now(),
 			},
 		};
+		// Raw router: broadcast to the user's other clients (same shape the
+		// pre-auth server used; `user` tells each client whose state this is).
+		broadcastToUser(user.id, { ...msg, user: user.username });
+		if (
+			closed &&
+			saveRunSession(
+				user,
+				wasActiveHabitId,
+				closed.elapsed,
+				closed.runKey,
+				sessionDateOrToday(msg.sessionDate),
+			)
+		) {
+			broadcastToUser(user.id, { type: "sessions:update", user: user.username });
+		}
+		return;
 	}
 
 	// Raw router: broadcast to the user's other clients (same shape the

@@ -146,7 +146,11 @@ timerStore.stop = async ({ serverElapsed } = {}) => {
 	// stopInFlight (every later stop would answer "already-stopping") nor skip the
 	// session POST below
 	try {
-		send({ type: "timer:update", data: get(timerStore) });
+		send({
+			type: "timer:update",
+			data: get(timerStore),
+			sessionDate: dayjs().format("YYYY-MM-DD"),
+		});
 	} catch (e) {
 		console.error("timer: state broadcast dropped", e);
 	}
