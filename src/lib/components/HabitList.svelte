@@ -96,7 +96,33 @@
   let showNewGroupInput = false;
   let newGroupName = '';
 
-  const ICONS = ['', '🔥', '⭐', '💼', '🏠', '💤', '💪', '📚', '💻', '🎵', '🌱', '🎯', '⚡', '❤️', '🧠'];
+  const ICONS = [
+    '',
+    // favorites
+    '🔥', '⭐', '⚡', '❤️', '🎯', '✨', '💎', '🏆',
+    // work & study
+    '💼', '💻', '📚', '📖', '🖊️', '✏️', '📝', '🗒️', '📐', '🔬', '🏫', '🧑‍💻',
+    '📊', '📈', '🗂️', '📌', '📎', '🖥️', '⌨️', '🖱️', '📱', '☎️', '✉️', '🗓️',
+    '💰', '💳', '🏦', '📦', '💡', '🎓',
+    // health & fitness
+    '💪', '🫀', '🩺', '💊', '🦷', '👟', '🏃', '🚴', '🏊', '🧘', '🤸', '🧗',
+    '🥊', '⚽', '🏀', '🎾', '🏓', '🥗', '🍎', '🥦', '💧', '🍵', '☕', '🚭', '🛌',
+    // daily & home
+    '🏠', '💤', '🧴', '🚿', '🪥', '🧹', '🧺', '🛏️', '🍳', '🛒', '🗑️', '🧽',
+    '🌱', '🪴', '🐕', '🐈', '🔑', '🚗', '⏰', '📅', '✅',
+    // creative & hobbies
+    '🎵', '🎨', '🖌️', '📷', '🎬', '🎮', '🕹️', '🎸', '🎹', '🎤', '🎧', '🎻',
+    '🎲', '♟️', '🧩', '✂️', '🧶', '🪡', '📸', '🎭',
+    // nature & outdoors
+    '🌳', '🌲', '🌸', '🌻', '🍀', '🌵', '🍁', '🌤️', '🌧️', '❄️', '🌊', '🏔️',
+    '🌙', '☀️', '🌈', '🐝', '🦋', '🐟', '🪶',
+    // people & mood
+    '🧠', '👥', '🤝', '💬', '💌', '🎉', '🎁', '🙏', '😊', '😌', '🫂',
+    '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '🌟', '🥇', '🎖️',
+    // travel & misc
+    '✈️', '🚂', '🚲', '⛺', '🗺️', '🧳', '🏖️', '🏕️', '⛰️', '🌍', '🧭',
+    '⏳', '⏱️', '🔔', '🔒', '🔓',
+  ];
   const COLORS = ['', '#f38ba8', '#fab387', '#f9e2af', '#a6e3a1', '#94e2d5', '#89dceb', '#74c7ec', '#b4befe', '#cba6f7', '#eba0ac'];
 
   onMount(() => {
@@ -503,7 +529,7 @@
 
           {#if showIconColorId === group.id}
             <div class="icon-color-picker">
-              <div class="picker-row">
+              <div class="picker-row picker-icons">
                 {#each ICONS as icon}
                   <button class="picker-icon" class:active={group.icon === icon} on:click={() => updateGroupIconColor(group, icon, group.color)}>{icon || '○'}</button>
                 {/each}
@@ -996,6 +1022,14 @@
 
   .picker-row:last-child {
     margin-bottom: 0;
+  }
+
+  .picker-icons {
+    max-height: 116px;
+    overflow-y: auto;
+    padding-right: 4px;
+    scrollbar-width: thin;
+    scrollbar-color: #454a60 transparent;
   }
 
   .picker-icon {
