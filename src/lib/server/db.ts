@@ -70,6 +70,7 @@ function initSchema(db) {
       color TEXT,
       order_index INTEGER NOT NULL DEFAULT 0,
       collapsed INTEGER NOT NULL DEFAULT 0,
+      column_index INTEGER NOT NULL DEFAULT 0,
       UNIQUE(user_id, name)
     );
 
@@ -229,12 +230,13 @@ function migrateAuth(db_) {
             color TEXT,
             order_index INTEGER NOT NULL DEFAULT 0,
             collapsed INTEGER NOT NULL DEFAULT 0,
+            column_index INTEGER NOT NULL DEFAULT 0,
             UNIQUE(user_id, name)
           );`);
 			db
 				.prepare(
-					`INSERT INTO groups_mig (id, user_id, name, icon, color, order_index, collapsed)
-               SELECT id, ?, name, icon, color, order_index, collapsed FROM groups`,
+					`INSERT INTO groups_mig (id, user_id, name, icon, color, order_index, collapsed, column_index)
+               SELECT id, ?, name, icon, color, order_index, collapsed, column_index FROM groups`,
 				)
 				.run(ownerId);
 			db.exec("DROP TABLE groups; ALTER TABLE groups_mig RENAME TO groups;");
@@ -465,9 +467,34 @@ function migrateGroups(db) {
         icon TEXT,
         color TEXT,
         order_index INTEGER NOT NULL DEFAULT 0,
-        collapsed INTEGER NOT NULL DEFAULT 0
+        collapsed INTEGER NOT NULL DEFAULT 0,
+        column_index INTEGER NOT NULL DEFAULT 0
       );
     `);
+	}
+
+	// Older DBs have no column placement; add it and spread the existing
+	// groups across the four desktop lanes so the first boot still reads as a
+	// multi-column board instead of one tall first column.
+	const groupCols = db.prepare("PRAGMA table_info(groups)").all();
+	if (!groupCols.some((c) => c.name === "column_index")) {
+		db.exec("ALTER TABLE groups ADD COLUMN column_index INTEGER NOT NULL DEFAULT 0");
+		const hasUser = groupCols.some((c) => c.name === "user_id");
+		const rows = db
+			.prepare(
+				`SELECT id${hasUser ? ", user_id" : ""} FROM groups ORDER BY ${hasUser ? "user_id, " : ""}order_index ASC, id ASC`,
+			)
+			.all();
+		const seen = new Map();
+		const set = db.prepare("UPDATE groups SET column_index = ? WHERE id = ?");
+		db.transaction((list) => {
+			for (const row of list) {
+				const key = hasUser ? row.user_id : 0;
+				const n = seen.get(key) ?? 0;
+				set.run(n % 4, row.id);
+				seen.set(key, n + 1);
+			}
+		})(rows);
 	}
 
 	// Check if habits.group_id column exists
@@ -547,6 +574,16 @@ export function updateGroupCollapsed(id, userId, collapsed) {
 	const db = getDb();
 	db.prepare("UPDATE groups SET collapsed = ? WHERE id = ? AND user_id = ?").run(
 		collapsed ? 1 : 0,
+		id,
+		userId,
+	);
+}
+
+export function updateGroupColumn(id, userId, columnIndex) {
+	const db = getDb();
+	const column = Math.max(0, Math.min(3, Math.floor(Number(columnIndex) || 0)));
+	db.prepare("UPDATE groups SET column_index = ? WHERE id = ? AND user_id = ?").run(
+		column,
 		id,
 		userId,
 	);

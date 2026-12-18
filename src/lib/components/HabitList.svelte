@@ -30,8 +30,61 @@
   let draggedHabit = null;
   let dropTarget = null;
   let dropTargetType = null;
+  let dropColumnTarget = null;
   let dropAfter = false;
   let dropProcessed = false;
+
+  // Desktop board geometry: up to four equal lanes, fewer when the panel is
+  // too narrow to give each one a readable 340px card. Derived from the panel
+  // itself (not the window) so the side rail appearing doesn't miscount.
+  const MIN_COLUMN_PX = 340;
+  const COLUMN_GAP_PX = 14;
+  const MAX_COLUMNS = 4;
+  let columnCount = 1;
+  let columnBuckets = [[]];
+
+  function trackColumns(node) {
+    const measure = () => {
+      const width = node.clientWidth;
+      const cols = width
+        ? Math.max(
+            1,
+            Math.min(
+              MAX_COLUMNS,
+              Math.floor((width + COLUMN_GAP_PX) / (MIN_COLUMN_PX + COLUMN_GAP_PX)),
+            ),
+          )
+        : 1;
+      if (cols !== columnCount) columnCount = cols;
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(node);
+    return { destroy: () => ro.disconnect() };
+  }
+
+  function storedColumn(group) {
+    const raw = Number(group?.column_index);
+    if (!Number.isFinite(raw) || raw < 0) return 0;
+    return Math.min(MAX_COLUMNS - 1, Math.floor(raw));
+  }
+
+  function displayColumn(group) {
+    return Math.min(storedColumn(group), Math.max(0, columnCount - 1));
+  }
+
+  function buildColumns(list, count) {
+    const buckets = Array.from({ length: count }, () => []);
+    for (const group of list) {
+      buckets[displayColumn(group)].push(group);
+    }
+    for (const bucket of buckets) {
+      bucket.sort(
+        (a, b) => (Number(a.order_index) || 0) - (Number(b.order_index) || 0) || a.id - b.id,
+      );
+    }
+    return buckets;
+  }
 
   // Group editing
   let editingGroupId = null;
@@ -188,6 +241,10 @@
     draggedType = type;
     if (type === 'group') draggedGroup = item;
     else draggedHabit = item;
+    dropTarget = null;
+    dropTargetType = null;
+    dropColumnTarget = null;
+    dropProcessed = false;
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', String(item.id));
     event.dataTransfer.setData(`application/x-${type}`, String(item.id));
@@ -203,6 +260,7 @@
     event.dataTransfer.dropEffect = 'move';
     dropTarget = item;
     dropTargetType = type;
+    dropColumnTarget = null;
 
     if (type === 'group') {
       if (draggedType === 'group') {
@@ -219,7 +277,11 @@
   }
 
   async function handleDragEnd() {
-    if (!dropProcessed && dropTarget) {
+    if (!dropProcessed && dropTargetType === 'column' && dropColumnTarget !== null) {
+      dropProcessed = true;
+      await dropGroupInColumn(dropColumnTarget);
+    } else if (!dropProcessed && dropTarget) {
+      dropProcessed = true;
       await doDrop();
     }
     draggedType = null;
@@ -227,14 +289,55 @@
     draggedHabit = null;
     dropTarget = null;
     dropTargetType = null;
+    dropColumnTarget = null;
     dropProcessed = false;
   }
 
   async function handleDrop(type, item, event) {
     event.preventDefault();
+    event.stopPropagation();
     if (!draggedType) return;
     dropProcessed = true;
     await doDrop();
+  }
+
+  // The lane itself is a drop target (for an empty column, or the empty space
+  // under the last card). A card's header owns drops over the card.
+  function handleColumnDragOver(colIndex, event) {
+    if (draggedType !== 'group') return;
+    if (event.target?.closest?.('.group-section')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    dropTarget = null;
+    dropTargetType = 'column';
+    dropColumnTarget = colIndex;
+    dropAfter = true;
+  }
+
+  async function handleColumnDrop(colIndex, event) {
+    if (draggedType !== 'group') return;
+    if (event.target?.closest?.('.group-section')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (dropProcessed) return;
+    dropProcessed = true;
+    await dropGroupInColumn(colIndex);
+  }
+
+  async function dropGroupInColumn(colIndex) {
+    const dg = draggedGroup;
+    if (!dg || draggedType !== 'group') return;
+    const maxOrder = groups.reduce(
+      (max, g) => Math.max(max, Number(g.order_index) || 0),
+      -1,
+    );
+    const column = Math.max(0, Math.min(MAX_COLUMNS - 1, colIndex));
+    await fetch(`${base}/api/groups/${dg.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ column_index: column, order_index: maxOrder + 1 }),
+    });
+    await refresh();
   }
 
   async function doDrop() {
@@ -248,10 +351,14 @@
     if (dt === 'group' && target && dg) {
       const targetGroup = target;
       if (dg.id === targetGroup.id) return;
+      const targetColumn = storedColumn(targetGroup);
+      const siblings = groups
+        .filter(g => storedColumn(g) === targetColumn && g.id !== dg.id)
+        .sort((a, b) => (Number(a.order_index) || 0) - (Number(b.order_index) || 0) || a.id - b.id);
+      const targetIndex = siblings.findIndex(g => g.id === targetGroup.id);
       let newOrder;
-      if (after) {
-        const targetIndex = groups.findIndex(g => g.id === targetGroup.id);
-        const nextGroup = groups[targetIndex + 1];
+      if (after && targetIndex !== -1) {
+        const nextGroup = siblings[targetIndex + 1];
         newOrder = nextGroup ? nextGroup.order_index : (targetGroup.order_index + 1);
       } else {
         newOrder = targetGroup.order_index;
@@ -259,7 +366,7 @@
       await fetch(`${base}/api/groups/${dg.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ order_index: newOrder }),
+        body: JSON.stringify({ order_index: newOrder, column_index: targetColumn }),
       });
     } else if (dt === 'habit' && target && dh) {
       if (targetType === 'group') {
@@ -309,6 +416,7 @@
       : g.habits;
     return { ...g, visibleHabits, visibleCount: visibleHabits.length };
   }).filter(g => !hideCompleted || g.visibleCount > 0 || !completedLoaded);
+  $: columnBuckets = buildColumns(visibleGroups, columnCount);
 </script>
 
 <div class="habit-list">
@@ -351,13 +459,18 @@
   {/if}
   <div class="habit-list-inner" class:archive-mode={showArchived}>
     {#if !showArchived}
-      <div class="habit-columns">
-      {#each visibleGroups as group (group.id)}
-        {#if draggedType === 'group' && dropTarget && dropTarget.id === group.id && !dropAfter}
+      <div class="habit-columns" class:dragging-group={draggedType === 'group'} style="--habit-cols: {columnCount}" use:trackColumns>
+        {#each columnBuckets as column, colIndex (colIndex)}
+          <div class="habit-column"
+            class:drop-target={draggedType === 'group' && dropTargetType === 'column' && dropColumnTarget === colIndex}
+            on:dragover={(e) => handleColumnDragOver(colIndex, e)}
+            on:drop={(e) => handleColumnDrop(colIndex, e)}>
+          {#each column as group (group.id)}
+        {#if draggedType === 'group' && dropTargetType === 'group' && dropTarget && dropTarget.id === group.id && !dropAfter}
           <div class="drop-ghost">{draggedGroup.name}</div>
         {/if}
 
-        <div class="group-section" class:is-empty={group.visibleCount === 0} class:drop-target={draggedType === 'group' && dropTarget && dropTarget.id === group.id} style={group.color ? `border-left: 3px solid ${group.color};` : ''}>
+        <div class="group-section" class:is-empty={group.visibleCount === 0} class:drop-target={draggedType === 'group' && dropTargetType === 'group' && dropTarget && dropTarget.id === group.id} style={group.color ? `border-left: 3px solid ${group.color};` : ''}>
           <div class="group-header"
             draggable={true}
             on:dragstart={(e) => handleDragStart('group', group, e)}
@@ -427,10 +540,15 @@
           {/if}
         </div>
 
-        {#if draggedType === 'group' && dropTarget && dropTarget.id === group.id && dropAfter}
+        {#if draggedType === 'group' && dropTargetType === 'group' && dropTarget && dropTarget.id === group.id && dropAfter}
           <div class="drop-ghost">{draggedGroup.name}</div>
         {/if}
-      {/each}
+          {/each}
+          {#if draggedType === 'group' && dropTargetType === 'column' && dropColumnTarget === colIndex && draggedGroup}
+            <div class="drop-ghost">{draggedGroup.name}</div>
+          {/if}
+          </div>
+        {/each}
       </div>
     {:else}
       {#if archivedHabits.length === 0}
@@ -715,6 +833,18 @@
     color: #1e1e2e;
   }
 
+  .habit-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+  }
+
+  .habit-column {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
   .group-section {
     margin-bottom: 8px;
     border-radius: 8px;
@@ -979,17 +1109,30 @@
     }
 
     .habit-columns {
-      columns: 340px;
-      column-gap: 14px;
+      grid-template-columns: repeat(var(--habit-cols, 1), minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .habit-column {
+      min-height: 80px;
+      border-radius: 16px;
+      transition: background 140ms, box-shadow 140ms;
+    }
+
+    .habit-columns.dragging-group .habit-column {
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+    }
+
+    .habit-column.drop-target {
+      background: rgba(180, 190, 254, 0.045);
+      box-shadow: inset 0 0 0 1px rgba(180, 190, 254, 0.55);
     }
 
     .drop-ghost {
-      break-inside: avoid;
       margin-bottom: 14px;
     }
 
     .group-section {
-      break-inside: avoid;
       margin-bottom: 14px;
       padding: 2px 10px 10px;
       background: #20232f;

@@ -6,6 +6,7 @@ import {
 	getGroup,
 	updateGroup,
 	updateGroupCollapsed,
+	updateGroupColumn,
 	updateGroupOrder,
 } from "$lib/server/db";
 import { requireUser } from "$lib/server/auth";
@@ -25,8 +26,13 @@ export const PATCH = (async ({ request, params }) => {
 	const group = getGroup(id, user.id);
 	if (!group) return json({ error: "Not found" }, { status: 404 });
 
-	if (body.order_index !== undefined) {
-		updateGroupOrder(id, user.id, body.order_index);
+	if (body.order_index !== undefined || body.column_index !== undefined) {
+		if (body.order_index !== undefined) {
+			updateGroupOrder(id, user.id, body.order_index);
+		}
+		if (body.column_index !== undefined) {
+			updateGroupColumn(id, user.id, body.column_index);
+		}
 		return json({ success: true });
 	}
 
