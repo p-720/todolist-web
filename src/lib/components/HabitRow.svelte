@@ -276,8 +276,6 @@
     }
   }
 
-  $: playLabel = isActiveRow ? '⏹' : '▶';
-
   // The glue belongs to the kind, not to what the user typed: the box takes
   // "open my laptop" and this prints "After I open my laptop". Anyone who types the
   // whole sentence anyway keeps it as typed rather than reading "If If I …".
@@ -303,9 +301,31 @@
           title={habit.habit_type === 'timer' ? 'Add 1 minute' : 'Add 1'}
         >+1</button>
       {/if}
-      <button class="edit-btn" class:dimmed={otherTimerRunning} on:click={toggleTimerFromHeader} aria-label="Start/stop timer">{playLabel}</button>
-      <button class="edit-btn" on:click={() => onEdit?.(habit)} aria-label="Edit habit">✏️</button>
-      <button class="edit-btn delete-btn" on:click={() => onArchive?.(habit)} aria-label="Delete habit">🗑</button>
+      <button class="edit-btn" class:dimmed={otherTimerRunning} on:click={toggleTimerFromHeader} aria-label="Start/stop timer">
+        <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true">
+          {#if isActiveRow}
+            <rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" />
+          {:else}
+            <path d="M8.2 5.3v13.4a.8.8 0 0 0 1.2.7l10.8-6.7a.8.8 0 0 0 0-1.4L9.4 4.6a.8.8 0 0 0-1.2.7Z" fill="currentColor" />
+          {/if}
+        </svg>
+      </button>
+      <button class="edit-btn" on:click={() => onEdit?.(habit)} aria-label="Edit habit">
+        <svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <g transform="rotate(45 12 12)">
+            <path d="M9.5 3h5v13.5L12 21l-2.5-4.5Z" />
+            <path d="M9.5 6.5h5" />
+          </g>
+        </svg>
+      </button>
+      <button class="edit-btn delete-btn" on:click={() => onArchive?.(habit)} aria-label="Delete habit">
+        <svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 7h16" />
+          <path d="M9.5 7V4h5v3" />
+          <path d="M6.5 7l1 12.5h9l1-12.5" />
+          <path d="M10 11v5M14 11v5" />
+        </svg>
+      </button>
     </div>
   </div>
   {#if habit.prompts?.length}
@@ -446,6 +466,8 @@
     align-items: center;
     gap: 2px;
     flex: 0 0 auto;
+    /* Text sits about a pixel above the flex centre; optical, not geometric. */
+    transform: translateY(-1px);
   }
 
   .edit-btn {
@@ -455,14 +477,11 @@
     justify-content: center;
     width: 28px;
     height: 28px;
-    /* Emoji glyphs sit low in their line box; the bottom padding nudges the
-       glyph up into the title's optical centre without moving the hit box. */
-    padding: 0 0 6px;
+    padding: 0;
     border: none;
     border-radius: 6px;
     background: none;
-    color: #6c7086;
-    font-size: 17px;
+    color: #7f849c;
     line-height: 1;
     cursor: pointer;
     flex: 0 0 auto;
@@ -473,13 +492,21 @@
     background: #363a4f;
   }
 
+  .action-icon {
+    display: block;
+    width: 16px;
+    height: 16px;
+    flex: 0 0 auto;
+  }
+
   .increment-btn {
     width: auto;
     min-width: 30px;
-    padding: 0 5px 4px;
+    padding: 0 5px 2px;
     color: #a6e3a1;
     font-size: 13px;
     font-weight: 700;
+    line-height: 1;
     font-variant-numeric: tabular-nums;
   }
 
@@ -494,7 +521,7 @@
   }
 
   .edit-btn.dimmed:hover {
-    color: #6c7086;
+    color: #7f849c;
     background: none;
   }
 
@@ -680,7 +707,6 @@
     .edit-btn {
       width: 30px;
       height: 30px;
-      font-size: 18px;
     }
 
     .increment-btn {
