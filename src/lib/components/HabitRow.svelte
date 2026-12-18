@@ -449,12 +449,15 @@
   }
 
   .edit-btn {
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     width: 28px;
     height: 28px;
-    padding: 0;
+    /* Emoji glyphs sit low in their line box; the bottom padding nudges the
+       glyph up into the title's optical centre without moving the hit box. */
+    padding: 0 0 6px;
     border: none;
     border-radius: 6px;
     background: none;
@@ -473,7 +476,7 @@
   .increment-btn {
     width: auto;
     min-width: 30px;
-    padding: 0 5px;
+    padding: 0 5px 4px;
     color: #a6e3a1;
     font-size: 13px;
     font-weight: 700;
@@ -683,7 +686,8 @@
     .increment-btn {
       width: auto;
       min-width: 32px;
-      padding: 0 6px;
+      padding-left: 6px;
+      padding-right: 6px;
       font-size: 13px;
     }
 
