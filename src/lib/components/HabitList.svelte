@@ -465,12 +465,14 @@
             class:drop-target={draggedType === 'group' && dropTargetType === 'column' && dropColumnTarget === colIndex}
             on:dragover={(e) => handleColumnDragOver(colIndex, e)}
             on:drop={(e) => handleColumnDrop(colIndex, e)}>
-          {#each column as group (group.id)}
-        {#if draggedType === 'group' && dropTargetType === 'group' && dropTarget && dropTarget.id === group.id && !dropAfter}
-          <div class="drop-ghost">{draggedGroup.name}</div>
-        {/if}
-
-        <div class="group-section" class:is-empty={group.visibleCount === 0} class:drop-target={draggedType === 'group' && dropTargetType === 'group' && dropTarget && dropTarget.id === group.id} style={group.color ? `border-left: 3px solid ${group.color};` : ''}>
+            {#each column as group (group.id)}
+              <div class="group-section"
+                class:is-empty={group.visibleCount === 0}
+                class:dragging={draggedType === 'group' && draggedGroup && draggedGroup.id === group.id}
+                class:drop-before={draggedType === 'group' && dropTargetType === 'group' && dropTarget && dropTarget.id === group.id && !dropAfter}
+                class:drop-after={draggedType === 'group' && dropTargetType === 'group' && dropTarget && dropTarget.id === group.id && dropAfter}
+                class:drop-target={draggedType === 'group' && dropTargetType === 'group' && dropTarget && dropTarget.id === group.id}
+                style={group.color ? `border-left: 3px solid ${group.color};` : ''}>
           <div class="group-header"
             draggable={true}
             on:dragstart={(e) => handleDragStart('group', group, e)}
@@ -539,14 +541,10 @@
             {/each}
           {/if}
         </div>
-
-        {#if draggedType === 'group' && dropTargetType === 'group' && dropTarget && dropTarget.id === group.id && dropAfter}
-          <div class="drop-ghost">{draggedGroup.name}</div>
-        {/if}
-          {/each}
-          {#if draggedType === 'group' && dropTargetType === 'column' && dropColumnTarget === colIndex && draggedGroup}
-            <div class="drop-ghost">{draggedGroup.name}</div>
-          {/if}
+            {/each}
+            {#if draggedType === 'group' && dropTargetType === 'column' && dropColumnTarget === colIndex && draggedGroup}
+              <div class="drop-ghost">{draggedGroup.name}</div>
+            {/if}
           </div>
         {/each}
       </div>
@@ -846,9 +844,39 @@
   }
 
   .group-section {
+    position: relative;
     margin-bottom: 8px;
     border-radius: 8px;
     background: rgba(255,255,255,0.01);
+  }
+
+  .group-section.dragging {
+    opacity: 0.35;
+  }
+
+  /* Insertion marker lives inside the card edges, not in layout flow: an
+     in-flow placeholder before the first card shifts it under the cursor,
+     which makes the drop target flip between the card and the column. */
+  .group-section.drop-before::before,
+  .group-section.drop-after::after {
+    content: '';
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    height: 3px;
+    border-radius: 999px;
+    background: #b4befe;
+    box-shadow: 0 0 10px rgba(180, 190, 254, 0.75);
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  .group-section.drop-before::before {
+    top: 2px;
+  }
+
+  .group-section.drop-after::after {
+    bottom: 2px;
   }
 
   .group-section.drop-target {
