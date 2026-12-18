@@ -10,6 +10,7 @@ import {
 	getValueForDate,
 	getWeekDataForAllHabits,
 	hasSession,
+	incrementHabitForDate,
 	setValueForDate,
 } from "$lib/server/db";
 import { requireUser } from "$lib/server/auth";
@@ -65,6 +66,12 @@ export const POST = (async ({ url, request }) => {
 	if (type === "value") {
 		setValueForDate(body.habitId, user.id, body.date, body.value);
 		return json({ success: true });
+	}
+
+	if (type === "increment") {
+		const result = incrementHabitForDate(body.habitId, user.id, body.date);
+		if (!result) return json({ error: "Habit not found" }, { status: 404 });
+		return json(result);
 	}
 
 	// identifies the timer run that produced this row, so the same stop relayed by

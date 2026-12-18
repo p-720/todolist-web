@@ -969,6 +969,37 @@ export function setValueForDate(habitId, userId, date, value) {
 	).run(habitId, date, now, value);
 }
 
+// Quick +1 from a habit row. The habit type owns the unit: a number habit counts one
+// unit, a timer habit gains a minute. The read/write is one transaction so a fast
+// double-click cannot read the same total twice and lose one of the increments.
+export function incrementHabitForDate(habitId, userId, date) {
+	const habit = getHabit(habitId, userId);
+	if (!habit) return null;
+
+	const db = getDb();
+	const now = new Date().toISOString().replace("T", " ").substring(0, 19);
+
+	if (habit.habit_type === "number") {
+		return db.transaction(() => {
+			const previous = getValueForDate(habitId, userId, date);
+			const value = (Number(previous) || 0) + 1;
+			// Same shape setValueForDate writes: one row for the day, no duration.
+			deleteSessionsForDate(habitId, userId, date);
+			db.prepare(
+				"INSERT INTO sessions (habit_id, date, duration_seconds, completed_at, value) VALUES (?, ?, 0, ?, ?)",
+			).run(habitId, date, now, value);
+			return { type: "number", value };
+		})();
+	}
+
+	if (habit.habit_type === "timer") {
+		addSession(habitId, userId, date, 60, null);
+		return { type: "timer", durationSeconds: getTotalSeconds(habitId, userId, date) };
+	}
+
+	return null;
+}
+
 export function getWeekDataForAllHabits(userId, startDate, endDate) {
 	const db = getDb();
 	return db

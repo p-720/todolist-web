@@ -207,6 +207,57 @@
     editingNumber = null;
   }
 
+  // Quick logging: one tap (or right-click) adds the habit's unit. The server owns
+  // the number-vs-timer rule and the read/write, so rapid clicks cannot lose an
+  // increment; this queue keeps the returned values painting in order.
+  let incrementQueue = Promise.resolve();
+
+  function quickIncrement(circle, anchorEl = null) {
+    if (!circle) return;
+    incrementQueue = incrementQueue
+      .catch(() => {})
+      .then(() => incrementHabit(circle, anchorEl));
+    return incrementQueue;
+  }
+
+  async function incrementHabit(circle, anchorEl) {
+    const res = await fetch(`${base}/api/sessions?type=increment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ habitId: habit.id, date: circle.date }),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+
+    if (habit.habit_type === 'number') {
+      const value = Number(data.value);
+      if (!Number.isFinite(value)) return;
+      const done = habit.min_value !== null && habit.min_value !== undefined && value >= habit.min_value;
+      circles = circles.map(c => c.date === circle.date ? { ...c, label: String(value), state: done ? 'complete' : 'partial' } : c);
+      celebrate({ habit, change: { value, date: circle.date }, anchor: anchorFor(anchorEl) });
+    } else if (habit.habit_type === 'timer') {
+      const total = Number(data.durationSeconds);
+      if (!Number.isFinite(total)) return;
+      circles = circles.map(c => c.date === circle.date ? { ...c, label: formatDuration(total), state: total > 0 ? 'complete' : 'empty' } : c);
+      celebrate({ habit, change: { seconds: total, date: circle.date }, anchor: anchorFor(anchorEl) });
+    }
+
+    send({ type: 'sessions:update' });
+  }
+
+  function addOne(anchorEl = null) {
+    quickIncrement(circles.find(c => c.isToday), anchorEl);
+  }
+
+  function handleRowContextMenu(e) {
+    if (habit.habit_type !== 'number' && habit.habit_type !== 'timer') return;
+    // Buttons keep their own behaviour, and the circles row has its own
+    // right-click rules (number: +1 on that day, timer: time editor).
+    if (e.target instanceof Element && e.target.closest('button, input, textarea, a, .circles-row')) return;
+    e.preventDefault();
+    addOne(e.currentTarget);
+  }
+
   $: isActiveRow = activeTimer?.activeHabitId === habit.id && activeTimer?.running;
   $: rowClass = isActiveRow ? 'habit-row active' : 'habit-row';
 
@@ -240,9 +291,17 @@
   }
 </script>
 
-<div class={rowClass}>
+<div class={rowClass} on:contextmenu={handleRowContextMenu}>
   <div class="habit-header">
     <span class="habit-desc">{habit.description}</span>
+    {#if habit.habit_type === 'number' || habit.habit_type === 'timer'}
+      <button
+        class="edit-btn increment-btn"
+        on:click={(e) => addOne(e.currentTarget)}
+        aria-label={habit.habit_type === 'timer' ? 'Add 1 minute' : 'Add 1'}
+        title={habit.habit_type === 'timer' ? 'Add 1 minute' : 'Add 1'}
+      >+1</button>
+    {/if}
     <button class="edit-btn" class:dimmed={otherTimerRunning} on:click={toggleTimerFromHeader} aria-label="Start/stop timer">{playLabel}</button>
     <button class="edit-btn" on:click={() => onEdit?.(habit)} aria-label="Edit habit">✏️</button>
     <button class="edit-btn delete-btn" on:click={() => onArchive?.(habit)} aria-label="Delete habit">🗑</button>
@@ -262,6 +321,12 @@
         class:circle-active={isCircleActive(circle)}
         on:click={(e) => onCircleClick(circle, e.currentTarget)}
         on:contextmenu={(e) => {
+        if (habit.habit_type === 'number') {
+          e.preventDefault();
+          e.stopPropagation();
+          quickIncrement(circle, e.currentTarget);
+          return;
+        }
         if (habit.habit_type !== 'timer' || !circle.isToday) return;
         e.preventDefault();
         openTimeEditor(circle);
@@ -380,10 +445,24 @@
     font-size: 18px;
     cursor: pointer;
     padding: 4px 8px;
+    flex: 0 0 auto;
   }
 
   .edit-btn:hover {
     color: #cdd6f4;
+  }
+
+  .increment-btn {
+    color: #a6e3a1;
+    font-size: 14px;
+    font-weight: 700;
+    padding: 4px 6px;
+  }
+
+  .increment-btn:hover {
+    color: #a6e3a1;
+    background: #363a4f;
+    border-radius: 6px;
   }
 
   .edit-btn.dimmed {
@@ -578,6 +657,11 @@
       font-size: 18px;
       padding: 5px 8px;
       line-height: 1;
+    }
+
+    .increment-btn {
+      font-size: 14px;
+      padding: 5px 6px;
     }
 
     .circles-row {
