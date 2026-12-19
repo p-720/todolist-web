@@ -74,12 +74,12 @@
   .goals-mini {
     display: flex;
     flex-direction: column;
-    height: 132px;
-    padding: 14px 15px 13px;
+    height: 112px;
+    padding: 11px 12px;
     background: var(--c-panel, #232636);
     border: 1px solid var(--c-line2, #2f3347);
-    border-radius: 16px;
-    box-shadow: 0 10px 24px rgba(4, 6, 12, 0.18);
+    border-radius: 14px;
+    box-shadow: 0 8px 20px rgba(4, 6, 12, 0.15);
     overflow: hidden;
     min-width: 0;
   }
@@ -89,8 +89,9 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    margin-bottom: 9px;
-    font-size: 9px;
+    margin-bottom: 6px;
+    flex: none;
+    font-size: 8.5px;
     font-weight: 700;
     letter-spacing: 0.15em;
     text-transform: uppercase;
@@ -103,7 +104,7 @@
     font-weight: 600;
     color: var(--c-faint, #5f6579);
     text-transform: none;
-    font-size: 9.5px;
+    font-size: 9px;
   }
 
   .g-label .fine.overdue {
@@ -111,13 +112,14 @@
   }
 
   .g-title {
+    flex: none;
     font-family: 'IBM Plex Serif', Georgia, serif;
-    font-size: 16px;
+    font-size: 14px;
     font-weight: 600;
-    line-height: 1.2;
+    line-height: 1.25;
     letter-spacing: -0.02em;
     color: var(--c-ink, #e6e9f2);
-    margin: 0 0 9px;
+    margin: 0 0 6px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -125,11 +127,11 @@
 
   .g-title.g-empty {
     color: var(--c-muted, #70778d);
-    font-size: 14px;
+    font-size: 12.5px;
   }
 
   .g-bar {
-    height: 6px;
+    height: 5px;
     border-radius: 99px;
     background: var(--c-line2, #232736);
     overflow: hidden;
@@ -148,14 +150,15 @@
     align-items: baseline;
     justify-content: space-between;
     gap: 10px;
-    margin-top: 8px;
-    font-size: 9.5px;
+    margin-top: 6px;
+    flex: none;
+    font-size: 9px;
     color: var(--c-muted, #70778d);
   }
 
   .g-meta b {
     font-family: 'IBM Plex Serif', Georgia, serif;
-    font-size: 17px;
+    font-size: 15px;
     font-weight: 600;
     letter-spacing: -0.03em;
     color: var(--c-mint, #a6e3a1);
@@ -176,17 +179,18 @@
 
   .g-foot {
     margin-top: auto;
-    padding: 7px 0 0;
+    padding: 5px 0 0;
     border: none;
     border-top: 1px solid var(--c-line2, #232736);
     background: none;
     width: 100%;
     text-align: left;
     font-family: inherit;
-    font-size: 9.5px;
+    font-size: 8.5px;
     font-weight: 600;
     color: var(--c-muted, #70778d);
     cursor: pointer;
+    flex: none;
   }
 
   .g-foot:hover {

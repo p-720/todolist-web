@@ -137,12 +137,12 @@
 
     .week-card {
       display: block;
-      height: 132px;
-      padding: 14px 15px 13px;
+      height: 106px;
+      padding: 11px 12px;
       background: var(--c-panel, #232636);
       border: 1px solid var(--c-line2, #2f3347);
-      border-radius: 16px;
-      box-shadow: 0 10px 24px rgba(4, 6, 12, 0.18);
+      border-radius: 14px;
+      box-shadow: 0 8px 20px rgba(4, 6, 12, 0.15);
       overflow: hidden;
       min-width: 0;
     }
@@ -152,8 +152,8 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      margin-bottom: 9px;
-      font-size: 9px;
+      margin-bottom: 7px;
+      font-size: 8.5px;
       font-weight: 700;
       letter-spacing: 0.15em;
       text-transform: uppercase;
@@ -164,7 +164,7 @@
     .week-range {
       letter-spacing: 0.04em;
       font-weight: 600;
-      font-size: 9.5px;
+      font-size: 9px;
       text-transform: none;
       color: var(--c-faint, #5f6579);
     }
@@ -172,18 +172,18 @@
     .week-body {
       display: flex;
       align-items: flex-end;
-      gap: 12px;
-      height: 80px;
+      gap: 10px;
+      height: 62px;
     }
 
     .week-copy {
       flex: none;
-      width: 106px;
+      width: 76px;
     }
 
     .week-pct {
       font-family: 'IBM Plex Serif', Georgia, serif;
-      font-size: 29px;
+      font-size: 24px;
       font-weight: 600;
       line-height: 1;
       letter-spacing: -0.04em;
@@ -193,17 +193,17 @@
 
     .week-pct small {
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      font-size: 11px;
+      font-size: 10px;
       font-weight: 600;
       color: var(--c-muted, #70778d);
       letter-spacing: 0;
-      margin-left: 2px;
+      margin-left: 1px;
     }
 
     .week-copy p {
-      margin: 7px 0 0;
-      font-size: 9.5px;
-      line-height: 1.45;
+      margin: 5px 0 0;
+      font-size: 8.5px;
+      line-height: 1.35;
       color: var(--c-muted, #70778d);
     }
 
@@ -217,8 +217,8 @@
       min-width: 0;
       display: grid;
       grid-template-columns: repeat(7, 1fr);
-      gap: 5px;
-      height: 80px;
+      gap: 4px;
+      height: 62px;
       align-items: end;
     }
 
@@ -260,7 +260,7 @@
     }
 
     .week-bar span {
-      font-size: 8.5px;
+      font-size: 8px;
       font-weight: 650;
       color: var(--c-muted, #70778d);
       line-height: 1;

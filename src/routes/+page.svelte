@@ -23,7 +23,7 @@
   import { dayState } from '$lib/habit-state.js';
   import { isNarrow } from '$lib/stores/viewport.js';
   import { configureRest, restActive, restProgress, adoptNativeRest } from '$lib/stores/rest.js';
-  import { loadCelebration } from '$lib/stores/celebration.js';
+  import { celebrationStore, setCelebrationSound, loadCelebration } from '$lib/stores/celebration.js';
   import { beep, buzz } from '$lib/sfx.js';
   import { notifyRestEnd } from '$lib/rest-notify.js';
 
@@ -36,6 +36,9 @@
   let showGoalDialog = false;
   let editingGoal = null;
   let goalsBadge = 0;
+  let habitList = null;
+  let showArchived = false;
+  let hideCompleted = false;
 
   $: pageTitle =
     activeTab === 'goals'
@@ -223,7 +226,15 @@
 </script>
 
 <div class="app-container">
-  <SideNav bind:activeTab {goalsBadge} />
+  <SideNav bind:activeTab {goalsBadge}>
+    <svelte:fragment slot="cards">
+      {#if activeTab === 'main' && !$isNarrow}
+        <QuoteBanner />
+        <WeekSummary {habitsStore} />
+        <GoalsMini onOpen={() => activeTab = 'goals'} />
+      {/if}
+    </svelte:fragment>
+  </SideNav>
 
   <div class="main-panel" class:today-scroll={activeTab === 'main'}>
     <!-- Phone: the rail is hidden, so the quote and the timer move here — quote first,
@@ -240,45 +251,104 @@
       </div>
     {/if}
 
-    <header class="page-head">
-      <div class="page-head-copy">
-        <p class="page-eyebrow">{todayLabel} <span>· Week {weekNumber}</span></p>
-        <h1>{pageTitle}</h1>
-      </div>
-      <div class="page-head-actions">
-        {#if activeTab === 'main' && doneTotal > 0}
-          <span class="done-pill" title={`${doneCount} of ${doneTotal} habits done today`}>
-            <span
-              class="done-ring"
-              style="background: conic-gradient(var(--c-mint, #a6e3a1) 0 {donePct}%, var(--c-line, #2a2f3f) {donePct}% 100%)"
-            ></span>
-            <span><b>{doneCount}</b> of {doneTotal} done</span>
-          </span>
-        {/if}
-        {#if activeTab !== 'stats' && activeTab !== 'workouts' && activeTab !== 'focus'}
+    {#if !$isNarrow}
+      <header class="topbar">
+        <div class="top-title">
+          <h1>{pageTitle}</h1>
+          {#if activeTab === 'main'}
+            <span class="eyebrow">{todayLabel} <span>· Week {weekNumber}</span></span>
+          {/if}
+        </div>
+
+        {#if activeTab === 'main'}
+          {#if !showArchived}
+            <span class="top-sep"></span>
+            <button class="top-chip" on:click={() => habitList?.openNewGroup()}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                <path d="M12 5v14M5 12h14"></path>
+              </svg>
+              Group
+            </button>
+            <button class="top-chip" on:click={() => openNoteEditor()}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 5h16M4 12h16M4 19h10"></path>
+              </svg>
+              Note
+            </button>
+            <span class="spacer"></span>
+            <button
+              class="top-chip subtle"
+              class:muted={!$celebrationStore.sound}
+              on:click={() => setCelebrationSound(!$celebrationStore.sound)}
+              aria-label={$celebrationStore.sound ? 'Mute check-off sounds' : 'Unmute check-off sounds'}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M11 5L6 9H3v6h3l5 4z"></path>
+                <path d="M15.5 8.5a5 5 0 0 1 0 7"></path>
+              </svg>
+              {$celebrationStore.sound ? 'Sound on' : 'Sound off'}
+            </button>
+            <button
+              class="top-chip subtle"
+              class:active={hideCompleted}
+              on:click={() => habitList?.toggleHide()}
+              aria-label={hideCompleted ? 'Show all' : 'Hide done'}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+              {hideCompleted ? 'Show all' : 'Hide done'}
+            </button>
+            <button class="top-chip subtle" on:click={() => habitList?.toggleArchived()} aria-label="Show archived">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="5" rx="1.5"></rect>
+                <path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"></path>
+              </svg>
+              Archived
+            </button>
+          {:else}
+            <span class="spacer"></span>
+            <button class="top-chip subtle" on:click={() => habitList?.toggleArchived()}>Back to active</button>
+          {/if}
+
+          <span class="top-sep"></span>
+          {#if doneTotal > 0 && !showArchived}
+            <span class="done-pill" title={`${doneCount} of ${doneTotal} habits done today`}>
+              <span
+                class="done-ring"
+                style="background: conic-gradient(var(--c-mint, #a6e3a1) 0 {donePct}%, var(--c-line, #2a2f3f) {donePct}% 100%)"
+              ></span>
+              <span><b>{doneCount}</b> of {doneTotal} done</span>
+            </span>
+          {/if}
+          <TimerBanner {habitsStore} />
           <button class="page-action" on:click={openAdd}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
               <path d="M12 5v14M5 12h14"></path>
             </svg>
-            New {activeTab === 'goals' ? 'goal' : 'habit'}
+            New habit
+          </button>
+        {:else if activeTab !== 'stats' && activeTab !== 'workouts' && activeTab !== 'focus'}
+          <span class="spacer"></span>
+          <button class="page-action" on:click={openAdd}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14"></path>
+            </svg>
+            New goal
           </button>
         {/if}
-      </div>
-    </header>
-
-    {#if activeTab === 'main' && !$isNarrow}
-      <section class="summary" aria-label="Today at a glance">
-        <QuoteBanner />
-        <WeekSummary {habitsStore} />
-        <GoalsMini onOpen={() => activeTab = 'goals'} />
-        <TimerBanner {habitsStore} />
-      </section>
+      </header>
     {/if}
 
     {#if activeTab === 'main'}
       <HabitList
+        bind:this={habitList}
+        bind:showArchived
+        bind:hideCompleted
         {groupsStore}
         scroll={!$isNarrow}
+        externalHeader={!$isNarrow}
         onEdit={openEditDialog}
         onArchive={archiveHabit}
         onUnarchive={unarchiveHabit}
@@ -432,7 +502,7 @@
     padding-bottom: 74px;
   }
 
-  .page-head {
+  .topbar {
     display: none;
   }
 
@@ -454,7 +524,7 @@
   @media (min-width: 900px) {
     .app-container {
       display: grid;
-      grid-template-columns: 216px minmax(0, 1fr);
+      grid-template-columns: 240px minmax(0, 1fr);
       grid-template-rows: minmax(0, 1fr);
       gap: 20px;
       height: 100vh;
@@ -492,54 +562,113 @@
       display: none;
     }
 
-    .page-head {
+    .topbar {
       display: flex;
-      align-items: flex-end;
-      justify-content: space-between;
-      gap: 16px;
-      padding: 2px 0 14px;
+      align-items: center;
+      gap: 8px;
+      height: 40px;
+      margin-bottom: 12px;
       flex-shrink: 0;
+      white-space: nowrap;
     }
 
-    .page-head-copy {
+    .top-title {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
       min-width: 0;
     }
 
-    .page-eyebrow {
-      font-size: 10.5px;
+    .top-title h1 {
+      font-family: 'IBM Plex Serif', Georgia, serif;
+      font-size: 27px;
+      font-weight: 600;
+      line-height: 1;
+      letter-spacing: -0.035em;
+      color: var(--c-ink, #e6e9f2);
+      white-space: nowrap;
+    }
+
+    .top-title .eyebrow {
+      font-size: 9.5px;
       font-weight: 650;
       letter-spacing: 0.13em;
       text-transform: uppercase;
       color: var(--c-muted, #737a90);
-      margin-bottom: 6px;
+      white-space: nowrap;
     }
 
-    .page-eyebrow span {
+    .top-title .eyebrow span {
       color: var(--c-faint, #5f6579);
-      margin-left: 4px;
+      margin-left: 3px;
     }
 
-    .page-head h1 {
-      font-family: 'IBM Plex Serif', Georgia, serif;
-      font-size: 37px;
-      line-height: 1;
-      font-weight: 600;
-      letter-spacing: -0.035em;
+    .top-sep {
+      width: 1px;
+      height: 20px;
+      background: var(--c-line2, #232736);
+      margin: 0 4px;
+      flex: none;
+    }
+
+    .topbar .spacer {
+      flex: 1;
+    }
+
+    .top-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 30px;
+      padding: 0 9px;
+      border: 1px solid var(--c-line2, #232736);
+      border-radius: 8px;
+      background: var(--c-panel, #1b1e29);
+      color: var(--c-ink2, #a7adc0);
+      font-family: inherit;
+      font-size: 10.5px;
+      font-weight: 560;
+      cursor: pointer;
+      flex: none;
+    }
+
+    .top-chip svg {
+      width: 13px;
+      height: 13px;
+      color: var(--c-muted, #70778d);
+      flex: none;
+    }
+
+    .top-chip:hover {
+      background: var(--c-panel2, #202431);
       color: var(--c-ink, #e6e9f2);
     }
 
-    .page-head-actions {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      flex-shrink: 0;
+    .top-chip.subtle {
+      background: transparent;
+      border-color: transparent;
+      color: var(--c-muted, #70778d);
+      padding: 0 7px;
+    }
+
+    .top-chip.subtle:hover {
+      background: var(--c-panel2, #202431);
+      color: var(--c-ink2, #a7adc0);
+    }
+
+    .top-chip.active {
+      color: var(--c-accent, #cba6f7);
+    }
+
+    .top-chip.muted {
+      color: #f38ba8;
     }
 
     .done-pill {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      font-size: 11.5px;
+      gap: 7px;
+      font-size: 11px;
       font-weight: 560;
       color: var(--c-ink2, #a7adc0);
       white-space: nowrap;
@@ -547,14 +676,14 @@
 
     .done-pill b {
       font-family: 'IBM Plex Serif', Georgia, serif;
-      font-size: 15px;
+      font-size: 14px;
       font-weight: 600;
       color: var(--c-mint, #a6e3a1);
     }
 
     .done-ring {
-      width: 24px;
-      height: 24px;
+      width: 21px;
+      height: 21px;
       border-radius: 50%;
       display: inline-grid;
       place-items: center;
@@ -563,8 +692,8 @@
 
     .done-ring::after {
       content: "";
-      width: 16px;
-      height: 16px;
+      width: 14px;
+      height: 14px;
       border-radius: 50%;
       background: var(--c-bg, #11131a);
     }
@@ -572,15 +701,15 @@
     .page-action {
       display: flex;
       align-items: center;
-      gap: 7px;
-      height: 38px;
-      padding: 0 16px;
+      gap: 6px;
+      height: 36px;
+      padding: 0 14px;
       border: none;
       border-radius: 10px;
       background: var(--c-accent, #cba6f7);
       color: var(--c-accent-ink, #191622);
       font-family: inherit;
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 700;
       cursor: pointer;
       white-space: nowrap;
@@ -597,32 +726,14 @@
     }
 
     .page-action svg {
-      width: 15px;
-      height: 15px;
-    }
-
-    .summary {
-      display: grid;
-      grid-template-columns: 1.02fr 1.12fr 0.92fr 1.2fr;
-      gap: 13px;
-      margin-bottom: 16px;
-      flex: none;
-    }
-
-    :global(.summary > *) {
-      min-width: 0;
-    }
-  }
-
-  @media (min-width: 900px) and (max-width: 1359px) {
-    .summary {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      width: 13px;
+      height: 13px;
     }
   }
 
   @media (min-width: 1360px) {
     .app-container {
-      grid-template-columns: 232px minmax(0, 1fr);
+      grid-template-columns: 264px minmax(0, 1fr);
       gap: 24px;
       padding: 22px 16px;
     }
@@ -630,9 +741,9 @@
 
   @media (min-width: 1600px) {
     .app-container {
-      grid-template-columns: 252px minmax(0, 1fr);
-      gap: 28px;
-      padding: 24px 16px;
+      grid-template-columns: 296px minmax(0, 1fr);
+      gap: 22px;
+      padding: 20px 24px 20px 20px;
     }
   }
 </style>

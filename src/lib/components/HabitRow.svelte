@@ -714,7 +714,7 @@
 
   @media (min-width: 900px) {
     .habit-row {
-      padding: 12px 14px 13px;
+      padding: 10px 12px 11px;
       margin: 0;
       border-radius: 0;
       background: transparent;
@@ -731,8 +731,8 @@
     }
 
     .habit-header {
-      margin-bottom: 10px;
-      gap: 6px;
+      margin-bottom: 8px;
+      gap: 5px;
     }
 
     .habit-desc {

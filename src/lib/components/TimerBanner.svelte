@@ -371,35 +371,40 @@
   @media (min-width: 900px) {
     .timer-banner {
       display: flex;
-      flex-direction: column;
-      height: 132px;
-      background: var(--c-panel, #232636);
-      border: 1px solid var(--c-line2, #2f3347);
-      border-radius: 16px;
-      padding: 14px 15px 13px;
+      flex-direction: row;
+      align-items: center;
+      gap: 7px;
+      height: 38px;
+      flex: none;
+      box-sizing: border-box;
+      background: var(--c-panel, #1b1e29);
+      border: 1px solid var(--c-line2, #232736);
+      border-radius: 11px;
+      padding: 0 5px 0 10px;
       margin: 0;
-      box-shadow: 0 10px 24px rgba(4, 6, 12, 0.18);
+      box-shadow: none;
       overflow: hidden;
+      white-space: nowrap;
       transition: border-color 150ms, box-shadow 150ms;
     }
 
     .timer-banner.active {
-      border-color: color-mix(in srgb, var(--c-accent, #cba6f7) 45%, var(--c-line2, #2f3347));
-      box-shadow: 0 10px 24px rgba(4, 6, 12, 0.18), 0 0 22px color-mix(in srgb, var(--c-accent, #cba6f7) 16%, transparent);
+      border-color: color-mix(in srgb, var(--c-accent, #cba6f7) 45%, var(--c-line2, #232736));
+      box-shadow: 0 0 14px color-mix(in srgb, var(--c-accent, #cba6f7) 16%, transparent);
     }
 
     .timer-label {
-      display: flex;
+      display: inline-flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 9px;
-      font-size: 9px;
+      gap: 5px;
+      margin: 0;
+      font-size: 8.5px;
       font-weight: 700;
-      letter-spacing: 0.15em;
+      letter-spacing: 0.13em;
       text-transform: uppercase;
       color: var(--c-muted, #70778d);
       white-space: nowrap;
+      flex: none;
     }
 
     .timer-label .live {
@@ -418,21 +423,24 @@
 
     .timer-habit {
       margin: 0;
-      font-size: 9.5px;
+      font-size: 8.5px;
       font-weight: 600;
       letter-spacing: 0.04em;
       text-transform: none;
-      color: var(--c-faint, #5f6579);
+      color: var(--c-muted, #70778d);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      max-width: 60%;
+      max-width: 74px;
     }
 
     .timer-display {
+      display: flex;
       justify-content: flex-start;
+      gap: 5px;
       padding: 0;
       min-height: 0;
+      flex: none;
     }
 
     .timer-text {
@@ -443,44 +451,48 @@
       display: flex;
       flex-direction: row;
       align-items: baseline;
-      gap: 6px;
+      gap: 4px;
       min-width: 0;
     }
 
     .timer-big b {
       font-family: 'IBM Plex Serif', Georgia, serif;
-      font-size: 30px;
+      font-size: 19px;
       line-height: 1;
       font-weight: 600;
-      letter-spacing: -0.045em;
+      letter-spacing: -0.03em;
       color: var(--c-ink, #e6e9f2);
       font-variant-numeric: tabular-nums;
     }
 
     .timer-big small {
-      font-size: 10.5px;
+      font-size: 9.5px;
       color: var(--c-muted, #70778d);
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      max-width: 128px;
     }
 
     .timer-controls {
-      gap: 4px;
-      margin-top: auto;
-      padding-top: 9px;
-      border-top: 1px solid var(--c-line2, #232736);
+      display: flex;
+      gap: 2px;
+      margin: 0 0 0 auto;
+      padding: 0 0 0 6px;
+      border: none;
+      border-left: 1px solid var(--c-line, #2a2f3f);
       flex-wrap: nowrap;
       align-items: center;
+      flex: none;
     }
 
     .mode-btn {
       border: none;
       background: none;
       border-radius: 6px;
-      padding: 4px 7px;
-      font-size: 9.5px;
+      padding: 3px 6px;
+      font-size: 9px;
       font-weight: 600;
       color: var(--c-muted, #70778d);
       white-space: nowrap;
@@ -513,8 +525,9 @@
       border: none;
       background: none;
       border-radius: 6px;
-      padding: 4px 6px;
-      font-size: 12px;
+      padding: 3px 4px;
+      font-size: 11px;
+      line-height: 1;
       color: var(--c-muted, #70778d);
     }
 

@@ -161,17 +161,18 @@
       position: relative;
       display: flex;
       flex-direction: column;
-      height: 132px;
+      height: auto;
+      min-height: 104px;
       text-align: left;
-      padding: 14px 15px 13px;
+      padding: 11px 12px;
       margin: 0;
       border: 1px solid var(--c-quote-border);
-      border-radius: 16px;
+      border-radius: 14px;
       background: linear-gradient(155deg, var(--c-quote-1), var(--c-quote-2));
       color: var(--c-quote-text);
-      box-shadow: 0 10px 22px rgba(8, 6, 18, 0.25);
-      font-size: 12.5px;
-      line-height: 1.45;
+      box-shadow: 0 8px 20px rgba(8, 6, 18, 0.2);
+      font-size: 11.5px;
+      line-height: 1.42;
       overflow: hidden;
       transition: border-color 140ms, filter 140ms;
     }
@@ -179,10 +180,10 @@
     .quote-block::after {
       content: "”";
       position: absolute;
-      right: 10px;
-      bottom: -26px;
+      right: 6px;
+      bottom: -24px;
       font-family: 'IBM Plex Serif', Georgia, serif;
-      font-size: 112px;
+      font-size: 96px;
       line-height: 1;
       color: color-mix(in srgb, var(--c-accent) 14%, transparent);
       pointer-events: none;
@@ -200,8 +201,8 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      margin-bottom: 7px;
-      font-size: 9px;
+      margin-bottom: 6px;
+      font-size: 8.5px;
       font-weight: 700;
       letter-spacing: 0.15em;
       text-transform: uppercase;
@@ -210,7 +211,7 @@
     }
 
     .quote-edit {
-      font-size: 11px;
+      font-size: 10px;
       letter-spacing: 0;
       color: var(--c-quote-fine);
       opacity: 0.7;
@@ -222,13 +223,11 @@
       color: var(--c-quote-text);
       font-family: 'IBM Plex Serif', Georgia, serif;
       font-style: normal;
-      font-size: 12.5px;
-      line-height: 1.45;
+      font-size: 11.5px;
+      line-height: 1.42;
       text-align: left;
-      display: -webkit-box;
-      -webkit-line-clamp: 4;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
+      display: block;
+      overflow: visible;
     }
 
     .quote-placeholder {
@@ -236,7 +235,7 @@
       z-index: 1;
       color: var(--c-quote-fine);
       font-family: 'IBM Plex Serif', Georgia, serif;
-      font-size: 12.5px;
+      font-size: 11.5px;
     }
   }
 

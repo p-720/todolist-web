@@ -76,17 +76,20 @@
       </svg>
       <span>Statistics</span>
     </button>
+
+    <button class="side-link" on:click={() => goto(`${base}/calendar`)}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="17" rx="2"></rect>
+        <path d="M16 2v4M8 2v4M3 10h18"></path>
+      </svg>
+      <span>Calendar</span>
+    </button>
   </nav>
 
   <div class="side-rule"></div>
-  <div class="nav-label">Others</div>
-  <button class="side-utility" on:click={() => goto(`${base}/calendar`)}>
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <rect x="3" y="4" width="18" height="17" rx="2"></rect>
-      <path d="M16 2v4M8 2v4M3 10h18"></path>
-    </svg>
-    <span>Calendar</span>
-  </button>
+  <div class="side-cards">
+    <slot name="cards" />
+  </div>
 
   <div class="side-foot">
     <div class="palette-picker">
@@ -131,23 +134,28 @@
       flex-direction: column;
       min-height: 0;
       height: 100%;
-      padding: 22px 14px 16px;
+      padding: 18px 14px 14px;
       background: var(--c-panel);
       border: 1px solid var(--c-line2);
       border-radius: 22px;
-      overflow: hidden;
+      overflow-y: auto;
+      scrollbar-width: none;
+    }
+
+    .side-nav::-webkit-scrollbar {
+      display: none;
     }
 
     .brand {
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 0 8px 26px;
+      padding: 0 4px 16px;
     }
 
     .brand-mark {
-      width: 34px;
-      height: 34px;
+      width: 32px;
+      height: 32px;
       display: grid;
       place-items: center;
       border-radius: 10px;
@@ -158,21 +166,21 @@
     }
 
     .brand-mark svg {
-      width: 20px;
-      height: 20px;
+      width: 19px;
+      height: 19px;
     }
 
     .brand-word {
       font-family: 'IBM Plex Serif', Georgia, serif;
-      font-size: 17px;
+      font-size: 16px;
       font-weight: 600;
       color: var(--c-ink);
       letter-spacing: -0.025em;
     }
 
     .nav-label {
-      padding: 0 10px 8px;
-      font-size: 9.5px;
+      padding: 0 8px 6px;
+      font-size: 9px;
       font-weight: 700;
       letter-spacing: 0.15em;
       text-transform: uppercase;
@@ -182,21 +190,21 @@
     .side-links {
       display: flex;
       flex-direction: column;
-      gap: 3px;
+      gap: 2px;
     }
 
     .side-link {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 9px;
       width: 100%;
-      height: 38px;
-      padding: 0 10px;
+      height: 32px;
+      padding: 0 9px;
       border: none;
-      border-radius: 10px;
+      border-radius: 9px;
       background: transparent;
       color: var(--c-muted);
-      font-size: 12.5px;
+      font-size: 12px;
       font-weight: 540;
       text-align: left;
       cursor: pointer;
@@ -204,8 +212,8 @@
     }
 
     .side-link svg {
-      width: 17px;
-      height: 17px;
+      width: 15px;
+      height: 15px;
       flex-shrink: 0;
       color: color-mix(in srgb, var(--c-muted) 80%, var(--c-bg));
     }
@@ -243,19 +251,26 @@
     .side-rule {
       height: 1px;
       background: var(--c-line2);
-      margin: 14px 8px 12px;
+      margin: 12px 4px;
+    }
+
+    .side-cards {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-height: 0;
     }
 
     .side-utility {
       display: flex;
       align-items: center;
-      gap: 10px;
-      padding: 9px 10px;
+      gap: 9px;
+      padding: 9px 9px;
       border: none;
       border-radius: 9px;
       background: transparent;
       color: var(--c-muted);
-      font-size: 12.5px;
+      font-size: 12px;
       font-weight: 540;
       text-align: left;
       cursor: pointer;
@@ -263,8 +278,8 @@
     }
 
     .side-utility svg {
-      width: 17px;
-      height: 17px;
+      width: 15px;
+      height: 15px;
       flex-shrink: 0;
       color: color-mix(in srgb, var(--c-muted) 80%, var(--c-bg));
     }
@@ -278,19 +293,19 @@
       margin-top: auto;
       display: flex;
       flex-direction: column;
-      gap: 12px;
-      padding-top: 18px;
+      gap: 10px;
+      padding-top: 14px;
     }
 
     .palette-picker {
-      padding: 12px 8px 0;
+      padding: 9px 4px 0;
       border-top: 1px solid var(--c-line2);
     }
 
     .palette-label {
       display: block;
-      margin-bottom: 8px;
-      font-size: 9px;
+      margin-bottom: 7px;
+      font-size: 8.5px;
       font-weight: 700;
       letter-spacing: 0.14em;
       text-transform: uppercase;
@@ -299,12 +314,12 @@
 
     .palette-row {
       display: flex;
-      gap: 8px;
+      gap: 7px;
     }
 
     .swatch {
-      width: 23px;
-      height: 23px;
+      width: 21px;
+      height: 21px;
       padding: 0;
       border-radius: 50%;
       border: 2px solid transparent;
@@ -324,20 +339,20 @@
     .side-user {
       display: flex;
       align-items: center;
-      gap: 9px;
-      padding: 10px 8px 0;
+      gap: 8px;
+      padding: 10px 4px 0;
       border-top: 1px solid var(--c-line2);
     }
 
     .avatar {
-      width: 28px;
-      height: 28px;
+      width: 27px;
+      height: 27px;
       border-radius: 50%;
       display: grid;
       place-items: center;
       background: var(--c-panel2);
       color: var(--c-accent);
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 700;
       flex-shrink: 0;
     }
@@ -348,7 +363,7 @@
       text-overflow: ellipsis;
       white-space: nowrap;
       color: var(--c-ink2);
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 600;
     }
 

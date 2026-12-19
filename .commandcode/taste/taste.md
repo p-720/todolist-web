@@ -1,0 +1,8 @@
+- Prefers UI mockups/screenshots rendered at a 1920×1080 viewport when producing visual design proposals. Confidence: 0.7
+- For habit-tracking UI designs, prefers dark themes, multi-column board layouts (going denser — 5 columns at 1920×1080, not 4, rather than leaving columns cramped), and circular week/date indicators. Confidence: 0.7
+- Prefers summary/secondary panels as a compact band at the top of the page rather than a right-hand rail on wide screens, and explicitly does not want that top band sticky. Confidence: 0.6
+- Prefers tight, dense spacing with minimal empty gaps between controls (e.g. circular day indicators). Confidence: 0.55
+- Dislikes a left-edge border accent on group/card headers, but when offered a full-card gradient instead, reverted to the version with a tinted header band plus icon tile — prefers the accent color kept localized to the header rather than washed across the whole group. Confidence: 0.55
+- When tweaking one area of a visual mockup, expects already-approved styles elsewhere to be kept intact rather than replaced with compacted rewrites (e.g. objected when the top band's timer/quote/week/goal cards were simplified away from their original fuller layouts). Confidence: 0.5
+- Prefers implementation work to be done on a new branch rather than modifying the current branch directly. Confidence: 0.6
+- Prefers user-visible text content (e.g. the quote card) be shown in full and allowed to grow, rather than truncated with line clamps, even in compact panels. Confidence: 0.55

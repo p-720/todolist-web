@@ -16,11 +16,12 @@
   export let onPermanentDelete = null;
   export let onOpenNote = null;
   export let scroll = false;
+  export let externalHeader = false;
+  export let showArchived = false;
+  export let hideCompleted = false;
 
   let groups = [];
   let archivedHabits = [];
-  let showArchived = false;
-  let hideCompleted = false;
   let completedIds = {};
   let completedLoaded = false;
   let mounted = false;
@@ -38,7 +39,7 @@
   // Desktop board geometry: up to five equal lanes, fewer when the panel is
   // too narrow to give each one a readable card. Derived from the panel
   // itself (not the window) so the side rail appearing doesn't miscount.
-  const MIN_COLUMN_PX = 230;
+  const MIN_COLUMN_PX = 225;
   const COLUMN_GAP_PX = 10;
   const MAX_COLUMNS = 5;
   const GROUP_ACCENTS = ['#8fb9a8', '#e6b17e', '#c9a6e6', '#d2b46a', '#8eb7d9'];
@@ -444,6 +445,19 @@
     goto(`${base}/login`);
   }
 
+  export function openNewGroup() {
+    if (showArchived) return;
+    showNewGroupInput = true;
+  }
+
+  export function toggleArchived() {
+    toggleShowArchived();
+  }
+
+  export function toggleHide() {
+    toggleHideCompleted();
+  }
+
   $: visibleGroups = groups.map(g => {
     const visibleHabits = (hideCompleted && completedLoaded)
       ? g.habits.filter(h => !completedIds[h.id])
@@ -453,7 +467,7 @@
   $: columnBuckets = buildColumns(visibleGroups, columnCount);
 </script>
 
-<div class="habit-list" class:page-scroll={scroll}>
+<div class="habit-list" class:page-scroll={scroll} class:external-header={externalHeader}>
   {#if mounted}
     <div class="habit-list-header">
       {#if !showArchived}
@@ -1131,6 +1145,10 @@
       overflow: visible;
     }
 
+    .habit-list.external-header .habit-list-header {
+      display: none;
+    }
+
     .chip-label {
       display: inline;
     }
@@ -1244,16 +1262,18 @@
     }
 
     .group-header {
-      padding: 13px 13px 11px;
-      gap: 9px;
+      padding: 11px 11px 10px;
+      gap: 8px;
     }
 
     .group-name {
-      font-size: 15px;
+      font-size: 14px;
     }
 
     .group-icon {
-      font-size: 15px;
+      width: 26px;
+      height: 26px;
+      font-size: 14px;
     }
 
     .group-count {
